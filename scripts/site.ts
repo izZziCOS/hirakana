@@ -90,6 +90,8 @@ async function buildFonts(): Promise<string> {
 
 const isFont = (file: string): boolean => file.startsWith('fonts/');
 const isAudio = (file: string): boolean => file.startsWith('audio/');
+// Who wrote the example sentences: a page to look up, not something the app needs offline.
+const isCredit = (file: string): boolean => file.startsWith('sentences/');
 const isRecording = (file: string): boolean => isAudio(file) && file.endsWith('.mp3');
 
 // Kana stroke files (U+30xx) are precached; the ~2,200 kanji files are cached the first time each is opened, in a
@@ -98,7 +100,15 @@ const precached = (file: string): boolean =>
   !file.endsWith('.map') &&
   !isFont(file) &&
   !isAudio(file) &&
+  !isCredit(file) &&
   (!file.startsWith('kanjivg/') || file.startsWith('kanjivg/030'));
+
+// A name for the recordings' cache that changes when any of them does. Their file names come from their sources, so they
+// stay the same when the sound itself is improved.
+export async function versionOf(files: string[]): Promise<string> {
+  const contents = await Promise.all(files.map(file => readFile(file)));
+  return shortHash(contents.map(content => shortHash(content)).join('\n'));
+}
 
 // Progress sync is offered when the site is built with the URL of a sync server (see worker/README.md).
 const SYNC_URL = process.env.SYNC_URL?.trim() ?? '';
@@ -113,8 +123,7 @@ async function buildServiceWorker(): Promise<void> {
   // The package's file names don't change with its contents, so its version goes into the cache's name.
   const fontPackage = JSON.parse(await readFile(join(FONT_PACKAGE, 'package.json'), 'utf8')) as { version: string };
   const fontsVersion = shortHash(`${fontPackage.version}\n${fonts.join('\n')}`);
-  // The recordings' names come from their sources, so what is done to them has to show in the cache's name too.
-  const audioVersion = shortHash(await readFile(join(OUT, 'audio', 'SOURCES.tsv')));
+  const audioVersion = await versionOf(recordings.map(file => join(OUT, file)));
   await build({
     absWorkingDir: ROOT,
     entryPoints: ['src/sw.ts'],
@@ -154,7 +163,8 @@ export async function buildSite({ dev = false }: BuildOptions = {}): Promise<str
     ...shared,
     entryPoints: { main: 'src/main.ts', styles: 'styles/index.css' },
     format: 'esm',
-    // The JLPT kanji are imported on demand (src/kanji-loader.ts) and end up in a file of their own.
+    // The JLPT kanji are imported on demand (src/kanji-loader.ts) and end up in a file of their own, as
+    // do the example sentences (src/word-sentences.ts).
     splitting: true,
     chunkNames: '[name]-[hash]',
   });
@@ -168,6 +178,7 @@ export async function buildSite({ dev = false }: BuildOptions = {}): Promise<str
   });
 
   await cp(join(ROOT, 'vendor', 'audio'), join(OUT, 'audio'), { recursive: true });
+  await cp(join(ROOT, 'vendor', 'sentences'), join(OUT, 'sentences'), { recursive: true });
 
   const assets = {
     boot: outputFor(boot.metafile, 'src/boot.ts'),

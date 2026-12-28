@@ -6,11 +6,12 @@ import type { KanaItem } from '../types.ts';
 import { codePoints } from '../util.ts';
 import { html, type Html } from './html.ts';
 
-// Readings go over the kanji the learner hasn't learned yet; without stats, over none.
+// Readings go over the kanji the learner hasn't learned yet, and over numerals (３つ); without stats, over none.
 export function segmentsMarkup(segments: Segment[], stats: Stats | null): (Html | string)[] {
   return segments.map(segment => {
     if (!segment.reading || !stats) return segment.text;
-    const known = codePoints(segment.text).every(char => !/\p{Script=Han}/u.test(char) || knowsKanji(stats, char));
+    const kanji = codePoints(segment.text).filter(char => /\p{Script=Han}/u.test(char));
+    const known = kanji.length > 0 && kanji.every(char => knowsKanji(stats, char));
     return known ? segment.text : html`<ruby>${segment.text}<rt>${segment.reading}</rt></ruby>`;
   });
 }

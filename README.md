@@ -139,6 +139,7 @@ styles/                  One CSS file per screen; index.css imports them in orde
 public/                  Copied as-is: web app manifest, icons and the two background photos
 vendor/kanjivg/          Stroke data for every character the app uses (see its README)
 vendor/audio/            Recorded pronunciations, their sources and licences (see its README)
+vendor/sentences/        Authors of the example sentences (see its README)
 src/
   data.ts                All kana, words, examples, notes and look-alike groups
   kanji-data.ts          Generated JLPT kanji list (readings, meanings); refresh with node scripts/fetch-kanji.ts
@@ -152,6 +153,8 @@ src/
   conjugation-data.ts    Verbs and adjectives with their class, and what each form is for
   conjugation.ts         Builds the conjugation cards; loaded on demand with the kanji
   examples.ts            Finds the app's sentences that use a word or kanji
+  word-sentences.ts      Loads the example sentences chosen for the word cards, after everything else
+  word-sentences-data.ts Generated example sentences; refresh with node scripts/fetch-sentences.ts
   passages-data.ts       Graded passages and their questions; loaded when the Read tab first shows them
   readiness.ts           How much of each JLPT level is known
   mock-test.ts           Builds and scores a mock test
@@ -202,7 +205,8 @@ Everything outside `src/ui/` is pure and has no DOM access. State changes go thr
 - copies the stroke data and the files in `public/`;
 - splits the JLPT kanji, the full JLPT word list and the N3–N1 grammar (about 80% of the code) into a file of their own. People learning kana start without it and
   get it in the background; saved progress that involves kanji waits for it, because cleaning it up without the kanji
-  would drop those cards. Tests that need kanji import `src/kanji.ts`;
+  would drop those cards. Tests that need kanji import `src/kanji.ts`. The example sentences (400 KB compressed) are a file of their
+  own too, loaded last;
 - writes `dist/index.html`, with a `modulepreload` link for the code `main.js` shares with the kanji file;
 - generates `sw.js`, which pre-caches the built files so the app works offline. Fonts (3.3 MB) and recordings (4 MB) go
   in caches of their own that last until they change, so an app update doesn't fetch them again. Kanji stroke
@@ -271,6 +275,8 @@ allowed, plus inline `style` attributes. A build with `SYNC_URL` also allows con
 - Recordings: [Tofugu and WaniKani](https://github.com/tofugu/japanese-vocabulary-pronunciation-audio), CC BY-SA 4.0, and
   Lingua Libre speakers Fukujinzuke, 葵心 and CKali, CC BY 4.0 and CC0, trimmed, levelled and converted to small MP3s. Each
   file's source is listed in `vendor/audio/SOURCES.tsv`.
+- Example sentences: [Tatoeba](https://tatoeba.org) and its members, CC BY 2.0, chosen by `scripts/fetch-sentences.ts`.
+  The author of each is listed in `vendor/sentences/SOURCES.tsv`.
 - Spaced repetition: [FSRS](https://github.com/open-spaced-repetition) by the Open Spaced Repetition project, MIT, with
   its published default parameters.
 - Kana font: [Klee One](https://fonts.google.com/specimen/Klee+One) by Fontworks, SIL Open Font License 1.1, from

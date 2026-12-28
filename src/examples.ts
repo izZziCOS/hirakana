@@ -71,6 +71,21 @@ function collectSpellings(): void {
   }
 }
 
+// The sentences chosen for each word card, and all of them together, once src/word-sentences.ts has loaded them.
+const chosen = new Map<string, ExampleSentence[]>();
+let chosenPool: ExampleSentence[] = [];
+
+export function registerWordSentences(rows: readonly (readonly [string, string, string])[]): void {
+  chosen.clear();
+  chosenPool = rows.map(([markup, english, words]) => {
+    const segments = parseSentence(markup);
+    const sentence = { segments, english, text: plainText(segments) };
+    for (const id of words.split(' ')) chosen.set(id, [...(chosen.get(id) ?? []), sentence]);
+    return sentence;
+  });
+  found.clear();
+}
+
 let pool: ExampleSentence[] = [];
 let poolSize = -1;
 const found = new Map<string, ExampleSentence[]>();
@@ -89,16 +104,32 @@ export function spellingOf(item: KanaItem): string | undefined {
   return item.kanji ?? spellings.get(item.id);
 }
 
-// Sentences that use a word or kanji, the shortest first. Remembered, as a card's panel is drawn for every card.
+const shortestFirst = (a: ExampleSentence, b: ExampleSentence): number => a.text.length - b.text.length;
+
+// The app's own sentences and the ones chosen for word cards can include the same one.
+function withoutRepeats(sentences: ExampleSentence[]): ExampleSentence[] {
+  const seen = new Set<string>();
+  return sentences.filter(({ text }) => !seen.has(text) && seen.add(text));
+}
+
+function lookUp(item: KanaItem): ExampleSentence[] {
+  const uses = (sentence: ExampleSentence) => usesItem(item, sentence);
+  // A word card's own sentences come first: they were checked to use the word in the sense the card teaches.
+  const own = chosen.get(item.id) ?? [];
+  const others = pool.filter(uses).sort(shortestFirst);
+  if (isKanji(item)) return [...others, ...chosenPool.filter(uses)].sort(shortestFirst);
+  // Imported words have none chosen for them, so any sentence with the word will do.
+  if (item.group === 'custom') return [...others, ...chosenPool.filter(uses).sort(shortestFirst)];
+  return [...own, ...others];
+}
+
+// Sentences that use a word or kanji. Remembered, as a card's panel is drawn for every card.
 export function examplesOf(item: KanaItem): ExampleSentence[] {
   if (!isKanji(item) && !isWord(item)) return [];
   refresh();
   let matches = found.get(item.id);
   if (!matches) {
-    matches = pool
-      .filter(sentence => usesItem(item, sentence))
-      .sort((a, b) => a.text.length - b.text.length)
-      .slice(0, EXAMPLES_SHOWN);
+    matches = withoutRepeats(lookUp(item)).slice(0, EXAMPLES_SHOWN);
     found.set(item.id, matches);
   }
   return matches;

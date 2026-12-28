@@ -13,6 +13,7 @@ import {
 } from './state.ts';
 import { kanjiLoaded } from './kana.ts';
 import { loadKanji, needsKanji } from './kanji-loader.ts';
+import { loadWordSentences } from './word-sentences.ts';
 import { mergeStates } from './merge.ts';
 import {
   browserStorage,
@@ -418,7 +419,14 @@ function start(storage: KeyValueStorage | null, recovered: string | null): void 
   createOfflineStrokes();
   const syncView = __SYNC_URL__ ? createSync(stores, storage, __SYNC_URL__) : null;
 
-  if (!kanjiLoaded()) {
+  // The example sentences are extra, so they come last and a failure isn't worth a message.
+  const loadSentences = (): void => {
+    loadWordSentences().catch(() => window.addEventListener('online', loadSentences, { once: true }));
+  };
+
+  if (kanjiLoaded()) {
+    loadSentences();
+  } else {
     // If they can't be loaded, the screens waiting for them say so and a note offers to try again, as does going
     // back online.
     const kanjiNote = $('#kanji-note');
@@ -430,11 +438,17 @@ function start(storage: KeyValueStorage | null, recovered: string | null): void 
     const loadInBackground = (): void => {
       kanjiNote.hidden = true;
       renderAll();
-      loadKanji().then(renderAll, () => {
-        kanjiNote.hidden = false;
-        renderAll();
-        window.addEventListener('online', loadInBackground, { once: true });
-      });
+      loadKanji().then(
+        () => {
+          renderAll();
+          loadSentences();
+        },
+        () => {
+          kanjiNote.hidden = false;
+          renderAll();
+          window.addEventListener('online', loadInBackground, { once: true });
+        },
+      );
     };
     $('#kanji-retry').addEventListener('click', loadInBackground);
     loadInBackground();
