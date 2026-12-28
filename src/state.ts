@@ -442,7 +442,8 @@ export const recordPassage = (state: State, id: string, correct: number, total: 
   passages: { ...state.passages, [id]: { correct, total, at: now } },
 });
 
-export const isSuspended = (state: State, id: string): boolean => state.suspensions[id]?.on === true;
+export const isSuspended = (state: Pick<State, 'suspensions'>, id: string): boolean =>
+  state.suspensions[id]?.on === true;
 
 export const isSaved = (state: State, id: string): boolean => state.saved[id]?.on === true;
 
@@ -452,7 +453,7 @@ export const setSaved = (state: State, id: string, on: boolean, now = Date.now()
 });
 
 // The words and kanji saved from the Read tab, the latest first.
-export const savedItems = (state: State): KanaItem[] =>
+export const savedItems = (state: Pick<State, 'saved'>): KanaItem[] =>
   Object.entries(state.saved)
     .filter(([, entry]) => entry.on)
     .sort(([, a], [, b]) => b.at - a.at)

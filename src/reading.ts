@@ -33,6 +33,11 @@ export function canReadKana(text: string, stats: Stats, marksKnown = knowsMarks(
   return true;
 }
 
+// Whether an answer to this card can have made more words readable: only a kana, or a word that teaches the small っ,
+// does so, and only by becoming known. Going over every word takes a while, so it is worth knowing first.
+export const opensWords = (before: Stats, after: Stats, item: KanaItem): boolean =>
+  (!isWord(item) || item.group === 'sokuon') && !knows(before, item) && knows(after, item);
+
 export interface ReadableWord {
   item: KanaItem;
   // Shown in kanji when the kanji it is written with are known too.

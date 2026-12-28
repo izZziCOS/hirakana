@@ -3,7 +3,17 @@ import { answerOf, buildChoices, isCorrectAnswer } from './choices.ts';
 import { dayKey } from './days.ts';
 import { deckRowId } from './decks.ts';
 import { formatSeconds } from './format.ts';
-import { DIRECTIONS, inScript, isGrammar, isWord, KANA, parseStatKey, statKey, supportsDirection } from './kana.ts';
+import {
+  DIRECTIONS,
+  inScript,
+  isGrammar,
+  isWord,
+  KANA,
+  kanaVersion,
+  parseStatKey,
+  statKey,
+  supportsDirection,
+} from './kana.ts';
 import { mixUpOf } from './mistakes.ts';
 import {
   bringForward,
@@ -12,6 +22,7 @@ import {
   isDueReview,
   isReview,
   isSeen,
+  keyedEntries,
   type LearningBatch,
   MAX_TIMED_MS,
   nextLearningBatch,
@@ -38,7 +49,7 @@ import type {
   Settings,
   State,
 } from './types.ts';
-import type { Random } from './util.ts';
+import { keepLast, type Random } from './util.ts';
 
 export const ADVANCE_DELAY: Partial<Record<Outcome, number>> = { correct: 1200, slow: 2200 };
 export const NEW_BATCH = 5;
@@ -100,8 +111,10 @@ export const drillDirection = (settings: Settings, drill: Drill): Direction =>
 const isFirstDirection = (direction: Direction): boolean => direction === 'read' || direction === 'cloze';
 
 // Kanji and imported decks are practised whichever script is picked.
-export const rowsPool = (settings: Settings): KanaItem[] =>
-  KANA.filter(item => inScript(item, settings.script) && settings.rows.includes(item.rowId));
+export function rowsPool({ rows, script }: Pick<Settings, 'rows' | 'script'>): KanaItem[] {
+  const picked = new Set(rows);
+  return KANA.filter(item => picked.has(item.rowId) && inScript(item, script));
+}
 
 export const activePool = (
   settings: Settings,
@@ -109,43 +122,68 @@ export const activePool = (
 ): KanaItem[] => rowsPool(settings).filter(item => supportsDirection(item, direction));
 
 // Mixed practice covers reading, filling in, and every other direction already practised.
-export function mixedDirections(stats: Stats): Direction[] {
+export const mixedDirections = keepLast((stats: Stats): readonly Direction[] => {
   const used = new Set(Object.keys(stats).map(key => parseStatKey(key).direction));
   return DIRECTIONS.filter(direction => isFirstDirection(direction) || used.has(direction));
-}
+});
 
 // A card can be listened to if it has a recording, or if the browser can speak Japanese.
 const canHear = (item: KanaItem, direction: Direction, voice: boolean): boolean =>
   direction !== 'listen' || voice || recordingOf(item) !== undefined;
 
 // The words of imported decks come first, the most recently imported deck first: they were imported to be studied.
-function byDeck(state: State): (item: KanaItem) => number {
-  const rank = new Map(state.decks.map((deck, i) => [deckRowId(deck), state.decks.length - i]));
-  return item => rank.get(item.rowId) ?? state.decks.length + 1;
+function byDeck(decks: State['decks']): (item: KanaItem) => number {
+  const rank = new Map(decks.map((deck, i) => [deckRowId(deck), decks.length - i]));
+  return item => rank.get(item.rowId) ?? decks.length + 1;
 }
 
-// Words saved from the Read tab are practised whatever rows are picked, and come first: they were saved to learn.
-function rowEntries(state: State, voice: boolean): Entry[] {
-  const { settings, stats } = state;
-  const directions = settings.direction === 'mixed' ? mixedDirections(stats) : [settings.direction];
-  const rank = byDeck(state);
-  const saved = savedItems(state);
-  const savedIds = new Set(saved.map(item => item.id));
-  const rows = rowsPool(settings)
-    .filter(item => !savedIds.has(item.id))
-    .sort((a, b) => rank(a) - rank(b));
-  return [...saved, ...rows].flatMap(item =>
-    directions
-      .filter(direction => supportsDirection(item, direction) && canHear(item, direction, voice))
-      .map(direction => ({ item, direction })),
+// Listing every card of every set takes a while, and answering a card doesn't change the list, so it is kept until
+// something it is made from changes, or cards themselves are added or removed.
+const listEntries = (voice: boolean) => {
+  // Words saved from the Read tab are practised whatever rows are picked, and come first: they were saved to learn.
+  const inRows = keepLast(
+    (
+      rows: string[],
+      script: Settings['script'],
+      directions: string,
+      decks: State['decks'],
+      saved: State['saved'],
+    ): readonly Entry[] => {
+      const practised = DIRECTIONS.filter(direction => directions.split(' ').includes(direction));
+      const rank = byDeck(decks);
+      const chosen = savedItems({ saved });
+      const chosenIds = new Set(chosen.map(item => item.id));
+      const others = rowsPool({ rows, script })
+        .filter(item => !chosenIds.has(item.id))
+        .sort((a, b) => rank(a) - rank(b));
+      return [...chosen, ...others].flatMap(item =>
+        practised
+          .filter(direction => supportsDirection(item, direction) && canHear(item, direction, voice))
+          .map(direction => ({ item, direction })),
+      );
+    },
+    kanaVersion,
   );
+  const active = keepLast((entries: readonly Entry[], suspensions: State['suspensions']): readonly Entry[] =>
+    entries.filter(entry => !isSuspended({ suspensions }, entry.item.id)),
+  );
+  return { inRows, active };
+};
+// The session bar counts every card, those that can't be heard in this browser included, so both lists are in use.
+const LISTS = { withVoice: listEntries(true), withoutVoice: listEntries(false) };
+
+function rowEntries({ settings, stats, decks, saved }: State, voice: boolean): readonly Entry[] {
+  const directions = settings.direction === 'mixed' ? mixedDirections(stats) : [settings.direction];
+  const { inRows } = voice ? LISTS.withVoice : LISTS.withoutVoice;
+  return inRows(settings.rows, settings.script, directions.join(' '), decks, saved);
 }
 
-export const practiceEntries = (state: State, voice = true): Entry[] =>
-  rowEntries(state, voice).filter(entry => !isSuspended(state, entry.item.id));
+// The lists are shared, so they must not be changed.
+export const practiceEntries = (state: State, voice = true): readonly Entry[] =>
+  (voice ? LISTS.withVoice : LISTS.withoutVoice).active(rowEntries(state, voice), state.suspensions);
 
 export const practiceKeys = (state: State, voice = true): string[] =>
-  practiceEntries(state, voice).map(entry => statKey(entry.item, entry.direction));
+  keyedEntries(practiceEntries(state, voice)).map(({ key }) => key);
 
 const canRead = (stats: Stats, item: KanaItem): boolean => (stats[statKey(item, 'read')]?.box ?? 0) >= 2;
 
@@ -181,15 +219,20 @@ export interface TodaySummary {
 
 // What "Continue" will bring up: reviews due now and new cards still allowed today, in the picked rows.
 export function todaySummary(state: State, session: Session, now: number): TodaySummary {
-  const entries = practiceEntries(state);
-  const held = heldBySibling(entries, state.stats, now);
-  const keys = entries.filter(entry => !held(entry)).map(entry => statKey(entry.item, entry.direction));
-  const unseen = keys.filter(key => !isSeen(state.stats, key)).length;
-  const due = keys.filter(key => isDue(state.stats, key, now));
-  const reviews = due.filter(key => isDueReview(state.stats, key, now)).length;
+  const { stats } = state;
+  let unseen = 0;
+  let due = 0;
+  let reviews = 0;
+  for (const card of keyedEntries(practiceEntries(state))) {
+    const seen = isSeen(stats, card.key);
+    if ((seen && !isDue(stats, card.key, now)) || heldBySibling(card, stats, now)) continue;
+    if (!seen) unseen++;
+    else due++;
+    if (isDueReview(stats, card.key, now)) reviews++;
+  }
   const allowed = Math.min(reviews, reviewsLeft(state, session, now));
   return {
-    due: due.length - reviews + allowed,
+    due: due - reviews + allowed,
     newLeft: Math.min(unseen, Math.max(0, newLimit(state, session) - learnedToday(state, now))),
     held: reviews - allowed,
   };
@@ -301,8 +344,8 @@ export function chooseNext(
     return { status: 'empty', message: emptyMessage(settings, session.drill) };
   }
 
-  const struggling = entries.some(entry => stats[statKey(entry.item, entry.direction)]?.box === 1);
-  if (pick.kind === 'ahead' && !session.extra && !struggling) return { status: 'done' };
+  const struggling = () => keyedEntries(entries).some(({ key }) => stats[key]?.box === 1);
+  if (pick.kind === 'ahead' && !session.extra && !struggling()) return { status: 'done' };
 
   const { direction } = pick;
   const choices =

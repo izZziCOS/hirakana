@@ -270,6 +270,17 @@ const grammarItems: KanaItem[] = GRAMMAR_POINTS.flatMap(point =>
 export const KANA: KanaItem[] = [...characterItems, ...wordItems, ...grammarItems];
 const kanaIndex = new Map(KANA.map(item => [item.id, item]));
 
+// Goes up whenever cards are added or removed, so that whatever is worked out from KANA knows when to do it again. An
+// updated deck can leave as many cards as before, so their number doesn't tell.
+let version = 0;
+export const kanaVersion = (): number => version;
+
+function putItem(item: KanaItem): void {
+  KANA.push(item);
+  kanaIndex.set(item.id, item);
+  version++;
+}
+
 // Looks an item up by its id, which for every single character is the character itself.
 export const findKana = (id: string | undefined): KanaItem | undefined =>
   id === undefined ? undefined : kanaIndex.get(id);
@@ -328,8 +339,7 @@ export function registerKanji(data: KanjiEntry[], parts: Record<string, string> 
   for (const row of kanjiRowsOf(data)) {
     for (const entry of row.entries) {
       const item = { ...kanjiItem(entry, row), parts: partsFrom(parts[entry[0]]) };
-      KANA.push(item);
-      kanaIndex.set(item.id, item);
+      putItem(item);
       item.parts.forEach(part => kanjiByPart.set(part.kanji, [...(kanjiByPart.get(part.kanji) ?? []), item]));
     }
     ROW_INFO.push({
@@ -355,8 +365,7 @@ export const scriptOf = (kana: string): KanaScript => (/^[ァ-ヺー]+$/.test(ka
 
 // Adds a word to the lists, so it can be found by id and by a typed answer.
 export function addItem(item: KanaItem): void {
-  KANA.push(item);
-  kanaIndex.set(item.id, item);
+  putItem(item);
   indexAnswers(item);
 }
 
@@ -367,6 +376,7 @@ export function removeItems(remove: (item: KanaItem) => boolean): void {
     if (item && remove(item)) {
       KANA.splice(i, 1);
       kanaIndex.delete(item.id);
+      version++;
     }
   }
   answerIndex.forEach((item, key) => {
@@ -406,10 +416,7 @@ export function registerVocabulary(data: VocabEntry[]): void {
 
 // Adds a row of cards that are filled in, like those of a grammar point.
 export function addCardRow(row: { label: string; group: GroupId }, items: KanaItem[]): void {
-  items.forEach(item => {
-    KANA.push(item);
-    kanaIndex.set(item.id, item);
-  });
+  items.forEach(putItem);
   ROW_INFO.push({
     id: rowIdOf(row),
     label: row.label,

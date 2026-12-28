@@ -393,7 +393,19 @@ export function createPractice(
     if (els.info.open) void mountStrokeOrder(els.infoBody.querySelector<HTMLElement>('.stroke-order'));
   }
 
+  // An answer changes the session and then the progress, and the next card changes the session again, but the bar only
+  // needs drawing once, when all of that is done. It is still drawn before the page is shown.
+  let chromeAsked = false;
   function renderChrome(): void {
+    if (chromeAsked) return;
+    chromeAsked = true;
+    queueMicrotask(() => {
+      chromeAsked = false;
+      drawChrome();
+    });
+  }
+
+  function drawChrome(): void {
     const { drill } = session.get();
     els.drillExit.hidden = !drill;
     els.context.textContent = drill

@@ -1,6 +1,6 @@
 import { GROUPS } from './data.ts';
 import { inScript, KANA, statKey, supportsDirection } from './kana.ts';
-import { readableWords } from './reading.ts';
+import { opensWords, readableWords } from './reading.ts';
 import { levelOf, type Stats } from './schedule.ts';
 import type { Direction, GroupId, KanaItem, ScriptSetting } from './types.ts';
 
@@ -37,7 +37,7 @@ export const groupRecall = (
 const allMastered = (stats: Stats, items: KanaItem[], direction: Direction): boolean =>
   items.length > 0 && items.every(item => levelOf(stats[statKey(item, direction)]) === 'mastered');
 
-// What an answer just achieved: a whole set mastered, or a new number of words the learner can read.
+// What an answer to `item` just achieved: a whole set mastered, or a new number of words the learner can read.
 export function milestonesOf(
   before: Stats,
   after: Stats,
@@ -51,7 +51,7 @@ export function milestonesOf(
   if (group && !allMastered(before, items, direction) && allMastered(after, items, direction)) {
     notes.push(`Milestone: every card in ${group.label} is mastered.`);
   }
-  if (direction === 'read') {
+  if (direction === 'read' && opensWords(before, after, item)) {
     const was = readableWords(before).length;
     const is = readableWords(after).length;
     const step = READABLE_STEPS.filter(count => was < count && is >= count).at(-1);

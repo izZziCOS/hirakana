@@ -98,14 +98,15 @@ export function baseThreshold(item: KanaItem, mode: Mode, direction: Direction =
 // The learner's usual time for a direction, as the time a single character would take. Words are timed apart from
 // characters, as they take longer to read and type; `words` says which of the two is asked for.
 export function personalPace(stats: Stats, direction: Direction, words = false): number | null {
-  const times = Object.entries(stats)
-    .filter(([key]) => {
-      const { direction: statDirection, kana } = parseStatKey(key);
-      const item = findKana(kana);
-      return statDirection === direction && item !== undefined && isWord(item) === words;
-    })
-    .flatMap(([, stat]) => (stat.avgMs ? [stat.avgMs] : []))
-    .sort((a, b) => a - b);
+  const times: number[] = [];
+  for (const [key, { avgMs }] of Object.entries(stats)) {
+    if (!avgMs) continue;
+    const { direction: statDirection, kana } = parseStatKey(key);
+    if (statDirection !== direction) continue;
+    const item = findKana(kana);
+    if (item && isWord(item) === words) times.push(avgMs);
+  }
+  times.sort((a, b) => a - b);
   if (times.length < PACE_SAMPLE_SIZE) return null;
   const median = times[Math.floor(times.length / 2)];
   return median === undefined ? null : median / (words ? WORD_TIME : 1);
@@ -279,8 +280,39 @@ export function pickNext({ pool, direction = 'read', ...options }: PickNextOptio
   return pick && { item: pick.item, kind: pick.kind };
 }
 
+// An entry with the key its progress is saved under, and the keys of the other directions its item is practised in.
+export interface KeyedEntry {
+  entry: Entry;
+  key: string;
+  siblings: readonly string[];
+}
+
+// Someone with every set on has tens of thousands of entries, and each answer goes over all of them more than once, so
+// their keys are only made once for a list.
+const keyed = new WeakMap<readonly Entry[], readonly KeyedEntry[]>();
+export function keyedEntries(entries: readonly Entry[]): readonly KeyedEntry[] {
+  const known = keyed.get(entries);
+  if (known) return known;
+  const byItem = new Map<KanaItem, Entry[]>();
+  for (const entry of entries) {
+    const siblings = byItem.get(entry.item);
+    if (siblings) siblings.push(entry);
+    else byItem.set(entry.item, [entry]);
+  }
+  const list = entries.map(entry => ({
+    entry,
+    key: statKey(entry.item, entry.direction),
+    siblings: (byItem.get(entry.item) ?? [])
+      .filter(other => other.direction !== entry.direction)
+      .map(other => statKey(other.item, other.direction)),
+  }));
+  keyed.set(entries, list);
+  return list;
+}
+
 interface PickEntryOptions extends Omit<PickNextOptions, 'pool' | 'direction'> {
-  entries: Entry[];
+  // Not to be changed afterwards, as the keys made for it are kept.
+  entries: readonly Entry[];
   // Which unseen entries may be introduced now; mixed practice holds other directions back until a card can be read.
   canIntroduce?: (entry: Entry) => boolean;
   // Whether reviews may still be shown today; once the daily limit is reached, due reviews wait for tomorrow.
@@ -296,33 +328,35 @@ interface PickEntryOptions extends Omit<PickNextOptions, 'pool' | 'direction'> {
 export const SIBLING_GAP = 12 * HOUR;
 export const SIBLING_APART = 5 * MINUTE;
 
-// How long ago another direction of an entry's item was answered. Only directions in `entries` count: someone who
+// How long ago another direction of an entry's item was answered. Only directions being practised count: someone who
 // practises one direction on its own has chosen to.
-export function sinceSibling(entries: Entry[], stats: Stats, now: number): (entry: Entry) => number {
-  const byItem = new Map<KanaItem, Entry[]>();
-  for (const entry of entries) {
-    const siblings = byItem.get(entry.item);
-    if (siblings) siblings.push(entry);
-    else byItem.set(entry.item, [entry]);
+function sinceSibling({ siblings }: KeyedEntry, stats: Stats, now: number): number {
+  let latest = -Infinity;
+  for (const key of siblings) {
+    const last = stats[key]?.last;
+    if (last !== undefined && last > latest) latest = last;
   }
-  return entry => {
-    let latest = -Infinity;
-    for (const other of byItem.get(entry.item) ?? []) {
-      if (other.direction === entry.direction) continue;
-      const last = stats[statKey(other.item, other.direction)]?.last;
-      if (last !== undefined && last > latest) latest = last;
-    }
-    return now - latest;
-  };
+  return now - latest;
 }
 
-// Which entries wait for another direction of their item: reviews, and directions not started yet.
-export function heldBySibling(entries: Entry[], stats: Stats, now: number): (entry: Entry) => boolean {
-  const since = sinceSibling(entries, stats, now);
-  return entry => {
-    const stat = stats[statKey(entry.item, entry.direction)];
-    return (!stat?.box || isReview(stat)) && since(entry) < SIBLING_GAP;
-  };
+// Whether an entry waits for another direction of its item, as reviews and directions not started yet do.
+export function heldBySibling(card: KeyedEntry, stats: Stats, now: number): boolean {
+  const stat = stats[card.key];
+  return (!stat?.box || isReview(stat)) && sinceSibling(card, stats, now) < SIBLING_GAP;
+}
+
+// The first `count` cards to come due, in order. Sorting them all to find a few takes far longer.
+function soonest(cards: readonly KeyedEntry[], stats: Stats, count: number): KeyedEntry[] {
+  const dueAt = (card: KeyedEntry | undefined) => (card && stats[card.key]?.due) ?? 0;
+  const first: KeyedEntry[] = [];
+  for (const card of cards) {
+    let place = first.length;
+    while (place > 0 && dueAt(first[place - 1]) > dueAt(card)) place--;
+    if (place === count) continue;
+    first.splice(place, 0, card);
+    if (first.length > count) first.pop();
+  }
+  return first;
 }
 
 // Reviews that are due come first, then new cards (up to the daily limit, and not while too many are struggling),
@@ -338,26 +372,23 @@ export function pickEntry({
   random = Math.random,
   chosen = () => false,
 }: PickEntryOptions): (Pick & Entry) | null {
-  const key = (entry: Entry) => statKey(entry.item, entry.direction);
+  const cards = keyedEntries(entries);
   // Reviews held back by the daily limit aren't shown at all today, not even as extra practice.
-  const shown = reviewsLeft ? entries : entries.filter(entry => !isDueReview(stats, key(entry), now));
+  const shown = reviewsLeft ? cards : cards.filter(({ key }) => !isDueReview(stats, key, now));
   if (!shown.length) return null;
-  const others =
-    currentItem && shown.some(entry => entry.item !== currentItem)
-      ? shown.filter(entry => entry.item !== currentItem)
-      : shown;
-  const dueAt = (entry: Entry) => stats[key(entry)]?.due ?? 0;
-  const byDue = (a: Entry, b: Entry) => dueAt(a) - dueAt(b);
-  const since = sinceSibling(entries, stats, now);
-  const held = heldBySibling(entries, stats, now);
+  const apartFromCurrent = currentItem ? shown.filter(({ entry }) => entry.item !== currentItem) : shown;
+  const others = apartFromCurrent.length ? apartFromCurrent : shown;
+  const held = (card: KeyedEntry) => heldBySibling(card, stats, now);
 
-  const due = others.filter(entry => isDue(stats, key(entry), now) && !held(entry));
-  const apart = due.filter(entry => since(entry) >= SIBLING_APART);
-  const review = randomFrom((apart.length ? apart : due).sort(byDue).slice(0, 3), random);
-  if (review) return { ...review, kind: 'review' };
+  const due = others.filter(card => isDue(stats, card.key, now) && !held(card));
+  const apart = due.filter(card => sinceSibling(card, stats, now) >= SIBLING_APART);
+  const review = randomFrom(soonest(apart.length ? apart : due, stats, 3), random);
+  if (review) return { ...review.entry, kind: 'review' };
 
-  const struggling = entries.filter(entry => stats[key(entry)]?.box === 1).length;
-  const unseenEntries = others.filter(entry => !isSeen(stats, key(entry)) && canIntroduce(entry) && !held(entry));
+  const struggling = cards.filter(({ key }) => stats[key]?.box === 1).length;
+  const unseenEntries = others
+    .filter(card => !isSeen(stats, card.key) && canIntroduce(card.entry) && !held(card))
+    .map(({ entry }) => entry);
   // Words whose kanji are known go first, but never ahead of an imported deck's words or saved ones, which come first
   // anyway.
   const first = unseenEntries[0];
@@ -371,14 +402,14 @@ export function pickEntry({
   if (unseen && allowNew && struggling < LEARNING_LIMIT) return { ...unseen, kind: 'new' };
 
   // Extra practice leaves out what is waiting too, unless nothing else is left.
-  const seen = others.filter(entry => isSeen(stats, key(entry)));
-  const free = seen.filter(entry => !held(entry));
-  const ahead = randomFrom((free.length ? free : seen).sort(byDue).slice(0, 4), random);
-  if (ahead) return { ...ahead, kind: 'ahead' };
+  const seen = others.filter(({ key }) => isSeen(stats, key));
+  const free = seen.filter(card => !held(card));
+  const ahead = randomFrom(soonest(free.length ? free : seen, stats, 4), random);
+  if (ahead) return { ...ahead.entry, kind: 'ahead' };
 
   // With reviews held back for today there is nothing else to show; new cards keep to their own limit.
-  if (shown.length < entries.length) return null;
-  const fallback = unseen ?? others[0];
+  if (shown.length < cards.length) return null;
+  const fallback = unseen ?? others[0]?.entry;
   return fallback ? { ...fallback, kind: 'new' } : null;
 }
 

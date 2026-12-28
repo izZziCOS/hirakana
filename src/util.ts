@@ -4,6 +4,22 @@ export const codePoints = (text: string): string[] => Array.from(text);
 
 export const unique = <T>(list: T[]): T[] => [...new Set(list)];
 
+// Keeps the last result for as long as what it was made from stays the same: the arguments, and whatever `version`
+// stands for. Results are shared, so they must not be changed.
+export function keepLast<Args extends unknown[], T>(
+  make: (...args: Args) => T,
+  version: () => unknown = () => undefined,
+): (...args: Args) => T {
+  let last: { args: Args; version: unknown; result: T } | undefined;
+  return (...args) => {
+    const current = version();
+    if (last?.version !== current || !last?.args.every((arg, i) => Object.is(arg, args[i]))) {
+      last = { args, version: current, result: make(...args) };
+    }
+    return last.result;
+  };
+}
+
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 

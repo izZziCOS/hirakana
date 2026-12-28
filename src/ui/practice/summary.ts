@@ -30,11 +30,14 @@ export function readableLine(state: State): Html | null {
     ${examples.flatMap((example, i) => (i ? [html`, `, example] : [example]))}.`;
 }
 
-const nextDue = (state: State, keys: string[]): number | undefined =>
-  keys
-    .filter(key => isSeen(state.stats, key))
-    .map(key => state.stats[key]?.due ?? Infinity)
-    .sort((a, b) => a - b)[0];
+function nextDue(state: State, keys: string[]): number | undefined {
+  let soonest: number | undefined;
+  for (const key of keys) {
+    const stat = state.stats[key];
+    if (stat && stat.box > 0 && (soonest === undefined || stat.due < soonest)) soonest = stat.due;
+  }
+  return soonest;
+}
 
 // What was missed this session and can still be found: a deck deleted since takes its words with it.
 export const missedItems = (session: Session): KanaItem[] =>
@@ -173,14 +176,13 @@ export function sessionBar(state: State, session: Session, now: number): Html {
     return html`<span title="${record}">Answered <strong>${session.answered}</strong>${hiddenNote(record)}</span
       >${goalBar}`;
   }
-  const keys = practiceKeys(state);
   const { due, newLeft } = todaySummary(state, session, now);
-  const upcoming = nextDue(state, keys);
+  const upcoming = due ? undefined : nextDue(state, practiceKeys(state));
   const dueNotes = [
     state.settings.reviewsPerDay
       ? `Reviews today: ${reviewedToday(state, now)} of ${state.settings.reviewsPerDay + session.bonusReviews}`
       : '',
-    !due && upcoming ? `Next review ${formatWait(upcoming - now)}` : '',
+    upcoming ? `Next review ${formatWait(upcoming - now)}` : '',
   ].filter(Boolean);
   const left = due + newLeft;
   const total = session.answered + left;
