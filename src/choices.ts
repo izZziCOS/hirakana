@@ -1,5 +1,7 @@
 import { findKana, isKanji, isWord, KANA, lookalikesOf, normalizeAnswer, supportsDirection } from './kana.ts';
 import { parseWritingAnswer, writingPassed } from './handwriting.ts';
+import { acceptsMeaning, meansSame } from './meanings.ts';
+import { mostAlike } from './similar.ts';
 import type { Direction, KanaItem } from './types.ts';
 import { shuffle, unique, type Random } from './util.ts';
 
@@ -23,22 +25,10 @@ export function answerOf(item: KanaItem, direction: Direction): string {
   return item.romaji;
 }
 
-// "To eat", "eat" and "Eat (food)" all count as the same meaning.
-export const meaningKey = (meaning: string): string =>
-  meaning
-    .normalize('NFKC')
-    .toLowerCase()
-    .replace(/\(.*?\)/g, ' ')
-    .trim()
-    .replace(/^(to|a|an|the)\s+/, '')
-    .replace(/[^\p{L}\p{N}]/gu, '');
-
-const meaningKeys = (item: KanaItem): Set<string> => new Set((item.meanings ?? []).map(meaningKey));
-
 export function isCorrectAnswer(item: KanaItem, direction: Direction, given: string | null): boolean {
   if (given === null) return false;
   if (direction === 'read') return item.accepted.includes(given);
-  if (direction === 'meaning') return meaningKey(given) !== '' && meaningKeys(item).has(meaningKey(given));
+  if (direction === 'meaning') return acceptsMeaning(item, given);
   if (direction === 'write') {
     const written = parseWritingAnswer(given);
     return written !== null && writingPassed(written.mistakes, written.strokes);
@@ -75,7 +65,9 @@ function readChoices(item: KanaItem, pool: KanaItem[], drillItems: KanaItem[], r
   if (item.group === 'sokuon') {
     candidates = [...wordVariants(item.romaji), ...shuffle(sameGroup, random)];
   } else if (isWord(item)) {
-    candidates = [...wordVariants(item.romaji).slice(0, 1), ...shuffle(sameGroup, random)];
+    // One is this word misread, the others are words that look or sound like it.
+    const alike = mostAlike(item, sameGroupItems(item), 'sound', random).map(k => k.romaji);
+    candidates = [...wordVariants(item.romaji).slice(0, 1), ...alike];
   } else if (isKanji(item)) {
     candidates = [
       ...shuffle(drillItems.filter(isKanji), random),
@@ -106,22 +98,17 @@ function readChoices(item: KanaItem, pool: KanaItem[], drillItems: KanaItem[], r
 }
 
 function meaningChoices(item: KanaItem, pool: KanaItem[], drillItems: KanaItem[], random: Random): string[] {
-  const own = meaningKeys(item);
-  const candidates = [
-    ...shuffle([...drillItems], random),
-    ...shuffle(
-      pool.filter(k => k.group === item.group),
-      random,
-    ),
-    ...shuffle(
-      KANA.filter(k => k.group === item.group),
-      random,
-    ),
-  ].flatMap(k => {
-    const meaning = answerOf(k, 'meaning');
-    return meaning && !own.has(meaningKey(meaning)) ? [meaning] : [];
-  });
-  return shuffle([answerOf(item, 'meaning'), ...unique(candidates).slice(0, 3)], random);
+  const inGroup = (items: KanaItem[]) => items.filter(k => k.group === item.group && k !== item);
+  const others = isWord(item)
+    ? mostAlike(item, inGroup(KANA), 'meaning', random)
+    : [...shuffle(inGroup(pool), random), ...shuffle(inGroup(KANA), random)];
+  const distractors = new Set<string>();
+  for (const other of [...shuffle([...drillItems], random), ...others]) {
+    const meaning = answerOf(other, 'meaning');
+    if (meaning && !meansSame(item, meaning)) distractors.add(meaning);
+    if (distractors.size === 3) break;
+  }
+  return shuffle([answerOf(item, 'meaning'), ...distractors], random);
 }
 
 // Wrong answers come from the point's own options, then the answers of its other sentences and of other points.
@@ -156,12 +143,17 @@ export function buildChoices(
   const answer = sameScript ? item : findKana(item.counterpart);
   if (!answer) return [];
   const toAnswerScript = (k: KanaItem) => (sameScript ? k : findKana(k.counterpart));
+  const sameGroup = sameGroupItems(item, answer.script);
   const candidates = [
     ...shuffle(drillItems.map(toAnswerScript), random),
     ...shuffle(lookalikesOf(answer), random),
     ...shuffle(lookalikesOf(item).map(toAnswerScript), random),
-    ...shuffle(pool.filter(k => k.group === item.group).map(toAnswerScript), random),
-    ...shuffle(sameGroupItems(item, answer.script), random),
+    ...(isWord(item)
+      ? mostAlike(item, sameGroup, 'sound', random)
+      : [
+          ...shuffle(pool.filter(k => k.group === item.group).map(toAnswerScript), random),
+          ...shuffle(sameGroup, random),
+        ]),
   ].filter(
     (k): k is KanaItem =>
       k !== undefined &&
@@ -169,7 +161,9 @@ export function buildChoices(
       k.script === answer.script &&
       isWord(k) === isWord(answer) &&
       supportsDirection(k, direction === 'listen' ? 'listen' : 'recall') &&
-      !sharesReading(k, answer),
+      !sharesReading(k, answer) &&
+      // A word asked for by its meaning can't have another that means the same among its options.
+      !(direction === 'recall' && (k.meanings ?? []).some(meaning => meansSame(answer, meaning))),
   );
   const distractors = unique(candidates.map(k => k.kana));
   return shuffle([answer.kana, ...distractors.slice(0, 3)], random);

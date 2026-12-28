@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import '../src/kanji.ts';
-import { answerOf, buildChoices, isCorrectAnswer, meaningKey } from '../src/choices.ts';
+import { answerOf, buildChoices, isCorrectAnswer } from '../src/choices.ts';
+import { meaningKey } from '../src/meanings.ts';
 import { GROUPS } from '../src/data.ts';
 import {
   getKana,
-  hasReadingStage,
+  hasHiddenReading,
   isKanji,
   KANA,
   KANJI_ROW_SIZE,
@@ -20,26 +21,9 @@ import {
   wordsWithKanji,
 } from '../src/kana.ts';
 import { mixUpOf } from '../src/mistakes.ts';
-import {
-  applyKanjiStage,
-  DAY,
-  intervalFor,
-  KANJI_ONLY_BOX,
-  knowsKanjiOf,
-  MASTERED_BOX,
-  pickNext,
-  slowThreshold,
-} from '../src/schedule.ts';
-import {
-  activePool,
-  emptyMessage,
-  feedbackNote,
-  newSession,
-  rowsPool,
-  showCard,
-  submitAnswer,
-} from '../src/session.ts';
-import { defaultState, migrateState, recordAnswer, updateSettings } from '../src/state.ts';
+import { DAY, knowsKanjiOf, MASTERED_BOX, pickNext, slowThreshold } from '../src/schedule.ts';
+import { activePool, emptyMessage, rowsPool } from '../src/session.ts';
+import { defaultState, migrateState, recordAnswer, STATE_VERSION, updateSettings } from '../src/state.ts';
 import type { Stat } from '../src/types.ts';
 import { toMarkup } from '../src/ui/html.ts';
 import { renderInfo } from '../src/ui/info.ts';
@@ -205,119 +189,59 @@ test('the kanji info panel shows readings, strokes and words that use it', () =>
   assert.doesNotMatch(text(toMarkup(renderInfo(getKana('あ'), defaultState(), NOW))), /On reading/);
 });
 
-test('a mastered JLPT word moves to kanji only and comes back after a miss', () => {
-  const head = getKana('あたま');
-  let state = defaultState();
-  const answer = (outcome: 'correct' | 'wrong' | 'peeked', now: number) => {
-    state = recordAnswer(state, { item: head, direction: 'read', outcome, given: 'atama', ms: 1000, now, run: 1 });
-    return state.stats['あたま'];
-  };
-  let now = NOW;
-  for (let box = 2; box < MASTERED_BOX; box++) {
-    assert.equal(answer('correct', now)?.kanjiOnly, undefined);
-    now += 100 * DAY;
-  }
-  const promoted = answer('correct', now);
-  assert.equal(promoted?.kanjiOnly, true);
-  assert.equal(promoted.box, KANJI_ONLY_BOX, 'stage 2 starts back in learning');
-  assert.equal(promoted.due, now + intervalFor(KANJI_ONLY_BOX));
-
-  now += DAY;
-  assert.equal(answer('correct', now)?.kanjiOnly, true, 'stays kanji only while answered right');
-  const missed = answer('wrong', now + DAY);
-  assert.equal(missed?.kanjiOnly, undefined);
-  assert.equal(missed?.box, 1);
-
-  const plain = recordAnswer(defaultState(), {
-    item: getKana('やま'),
-    direction: 'read',
-    outcome: 'correct',
-    given: 'yama',
-    ms: 1000,
-    now,
-    run: 1,
-  });
-  assert.equal(applyKanjiStage({ ...(plain.stats['やま'] as Stat), box: MASTERED_BOX }, 'peeked').kanjiOnly, undefined);
-  assert.equal(
-    applyKanjiStage({ correct: 9, wrong: 0, streak: 9, box: 4, due: NOW, last: NOW, kanjiOnly: true }, 'peeked')
-      .kanjiOnly,
-    undefined,
-  );
-});
-
-test('kanji-only words hide their reading and keep the stage through a reload', () => {
-  const head = getKana('あたま');
-  assert.equal(text(toMarkup(promptMarkup(head, true))), '頭');
-  assert.equal(promptLabel(head, 'read', 'type', true), 'JLPT N5 words · stage 2: kanji only');
-  const stats = { あたま: { correct: 5, wrong: 0, streak: 5, box: 2, due: NOW, last: NOW, kanjiOnly: true } };
-  const state = migrateState({ version: 5, stats });
-  assert.equal(state.stats['あたま']?.kanjiOnly, true);
-  assert.match(text(toMarkup(renderInfo(head, state, NOW))), /Stage 2: kanji only/);
-  assert.equal(
-    migrateState({ version: 5, stats: { あたま: { box: 2, kanjiOnly: 'yes' } } }).stats['あたま']?.kanjiOnly,
-    undefined,
-  );
-});
-
-test('kanji show their main reading until mastered, separately for read and meaning', () => {
+test('kanji are asked without their reading, which can be shown as a hint', () => {
   const water = getKana('水');
+  const head = getKana('あたま');
   assert.equal(mainReading(water), 'スイ', 'on readings in katakana');
   assert.equal(mainReading(getKana('込')), 'こむ', 'kun readings in hiragana, without the dot');
-  assert.equal(text(toMarkup(promptMarkup(water))), '水スイ');
-  assert.equal(text(toMarkup(promptMarkup(water, true))), '水');
-  assert.ok(hasReadingStage(water) && hasReadingStage(getKana('あたま')) && !hasReadingStage(getKana('やま')));
+  assert.equal(text(toMarkup(promptMarkup(water))), '水');
+  assert.equal(text(toMarkup(promptMarkup(water, true))), '水スイ');
+  assert.equal(text(toMarkup(promptMarkup(head))), '頭');
+  assert.equal(text(toMarkup(promptMarkup(head, true))), '頭あたま');
+  assert.ok(hasHiddenReading(water) && hasHiddenReading(head) && !hasHiddenReading(getKana('やま')));
+});
 
+test('a kanji keeps growing its gap once mastered instead of starting over', () => {
+  const water = getKana('水');
   let state = defaultState();
   let now = NOW;
-  for (let i = 0; i < MASTERED_BOX - 1; i++) {
+  const boxes: number[] = [];
+  for (let i = 0; i < 7; i++) {
     state = recordAnswer(state, {
       item: water,
-      direction: 'meaning',
+      direction: 'read',
       outcome: 'correct',
-      given: 'water',
+      given: 'sui',
       ms: 1000,
       now,
       run: 1,
     });
-    now += 100 * DAY;
+    const stat = state.stats['水'] as Stat;
+    boxes.push(stat.box);
+    now = stat.due;
   }
-  assert.equal(state.stats['meaning:水']?.kanjiOnly, true);
-  assert.equal(state.stats['水'], undefined, 'reading keeps its own stage');
-  state = recordAnswer(state, {
-    item: water,
-    direction: 'meaning',
-    outcome: 'wrong',
-    given: 'fire',
-    ms: 1000,
-    now,
-    run: 0,
-  });
-  assert.equal(state.stats['meaning:水']?.kanjiOnly, undefined);
+  assert.deepEqual(
+    boxes,
+    [...boxes].sort((a, b) => a - b),
+    'never moves back on a right answer',
+  );
+  assert.ok((boxes.at(-1) ?? 0) > MASTERED_BOX);
 });
 
-test('answers report when a word or kanji changes stage', () => {
-  const water = getKana('水');
-  const mastered = { correct: 4, wrong: 0, streak: 4, box: MASTERED_BOX - 1, due: NOW, last: NOW - DAY };
-  const state = migrateState({ version: 5, stats: { 水: mastered } });
-  const session = showCard(
-    newSession(),
-    { status: 'card', item: water, kind: 'review', direction: 'read', choices: [], intro: false },
-    0,
-    true,
-  );
-  const promoted = submitAnswer(state, session, 'sui', { now: NOW, clock: 1000 });
-  assert.ok(promoted);
-  assert.equal(promoted.stageChange, 'kanjiOnly');
-  assert.match(
-    feedbackNote({ ...promoted, nextReview: 'in 10 min' }),
-    /^Next review in 10 min\. Mastered .* kanji only\.$/,
-  );
-
-  const back = submitAnswer(promoted.state, session, 'yama', { now: NOW + DAY, clock: 1000 });
-  assert.ok(back);
-  assert.equal(back.stageChange, 'readingBack');
-  assert.match(feedbackNote({ ...back, nextReview: 'in 1 min' }), /reading is shown again/);
-  assert.equal(submitAnswer(state, session, 'yama', { now: NOW, clock: 1000 })?.stageChange, null);
+test('older saves lose the kanji-only mark and keep the rest of the card', () => {
+  const old = { correct: 5, wrong: 0, streak: 5, box: 5, due: NOW, last: NOW - DAY, s: 4, d: 3, kanjiOnly: true };
+  const state = migrateState({ version: 12, stats: { あたま: old } });
+  assert.equal(state.version, STATE_VERSION);
+  assert.deepEqual(state.stats['あたま'], {
+    correct: 5,
+    wrong: 0,
+    streak: 5,
+    box: 5,
+    due: NOW,
+    last: NOW - DAY,
+    s: 4,
+    d: 3,
+  });
 });
 
 test('kanji and words point at each other', () => {

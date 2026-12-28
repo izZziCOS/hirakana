@@ -54,8 +54,15 @@ loaded, and keeps progress in the browser with no backend.
   accepts any on or kun reading; the info panel lists the readings, meanings, stroke count, stroke order and the
   vocabulary words that use the kanji, which can be drilled together. It also shows the parts a kanji is built from
   (語 = 言 + 吾, from KanjiVG) and other kanji that share them. New words whose kanji you already know come first.
-- **Two stages for kanji and words written in kanji:** the reading is shown under the kanji until it is mastered, then
-  hidden; a miss or a peek brings it back. The card says when either happens.
+- **Kanji without their reading:** a kanji, or a word written in kanji, is introduced with its reading and from then on
+  asked without it. **Show reading** brings it up: in Read that is the answer, so it counts as a peek; in Meaning it is
+  a free hint.
+- **Sound:** a card is said aloud once it is answered, and the next one waits for it to finish (can be turned off in
+  Settings).
+- **Typed meanings:** an answer may differ in its ending ("begin" for "begins"), be a common synonym ("large" for "big",
+  listed in `src/synonyms.ts`) or have a typo ("schol"), as long as it isn't the meaning of another card.
+- **Wrong options worth thinking about:** the other options for a word are words of a similar sound, length and kind, and
+  for its meaning those of the same kind of word.
 - **Learning new characters:** a character seen for the first time is introduced with its reading, sound, stroke order
   and example before it is tested, a minute later (can be turned off in Settings). After a mix-up, both characters
   come back within the next few cards to tell them apart.
@@ -63,12 +70,16 @@ loaded, and keeps progress in the browser with no backend.
   From then on [FSRS-6](https://github.com/open-spaced-repetition) with its default parameters sets each gap from how
   well that card has gone, aiming for a 90% chance of remembering it, up to a year. Hard cards come back sooner than easy
   ones, and a right answer after a long time away counts for more than one on time. Gaps vary by up to 10%, so cards
-  learned together spread out. Slow answers grow a gap less; the time limit adapts to your own pace and can be switched
-  off. A miss moves a card back three steps and a peek two, in both cases no further on than the 1-hour step, and asks it
+  learned together spread out. A slow answer to a review grows its gap less, but speed doesn't matter while a card is
+  still on the first steps; the time limit adapts to your own pace, apart for words and single characters, and can be
+  switched off. A miss moves a card back three steps and a peek two, in both cases no further on than the 1-hour step, and asks it
   again a minute later, then the card returns to the shorter gap its memory still supports. A daily limit on new characters, and an
   optional one on reviews (cards whose last gap was a day or more; cards still being learned don’t count), lead to a
   "Done for today" screen that can ask for a few more of either. That screen also lists what was missed or peeked at
   in the session, each opening its info panel, with a button to drill them again.
+- **Breaks and what's next:** cards on the first steps are back within the hour, so a sitting ends in "Take a break" with a
+  countdown, and a batch less than 15 minutes away can be finished at once. Once every card picked has been met, the same
+  screen suggests what to add: dakuten, the other script, first words, another direction or the next level.
 - **Catching up after a break:** when more reviews are due than fit in a day (over the daily review limit, or over a
   hundred without one), the home screen offers to spread them over the next five days or so, the cards known least
   first. The moved reviews sync to other devices.
@@ -156,6 +167,10 @@ src/
   audio-data.ts          Generated list of recordings; refresh with node scripts/fetch-audio.ts
   choices.ts             Multiple-choice options and answer checking
   days.ts                Daily log, streaks, forecast and chart data
+  meanings.ts            Checks typed meanings: endings, synonyms and typos
+  synonyms.ts            English words that count as the same answer
+  similar.ts             Finds the words easiest to mix up, for the wrong options
+  suggestions.ts         What to go on to once everything picked has been met
   mistakes.ts            Most-missed, mixed-up pairs and per-day filtering
   handwriting.ts         Compares a drawn stroke with the expected one
   state.ts               Saved state: defaults, migrations, import/export, update functions
@@ -214,7 +229,7 @@ code, device id and any unreadable copy, and leaves `{"version":1000000,"movedTo
 older version still open in another tab reads that as progress from a newer version, so it stops saving instead of
 starting afresh. Where IndexedDB can't be opened, as in some private windows, the app keeps using `localStorage`.
 
-The saved object carries a `version` (currently 12). When the shape changes:
+The saved object carries a `version` (currently 13). When the shape changes:
 
 1. bump `STATE_VERSION` in `src/state.ts`;
 2. add a step to `MIGRATIONS` that upgrades the previous version;

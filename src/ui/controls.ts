@@ -21,6 +21,7 @@ export function createControls(data: Store<State>): Controls {
   onSegmented('#goal-select', value => set({ goal: Number(value) }));
   onSegmented('#speed-select', value => set({ speedCheck: value as SpeedCheck }));
   onSegmented('#introduce-select', value => set({ introduce: value === 'on' }));
+  onSegmented('#autoplay-select', value => set({ autoplay: value === 'on' }));
 
   return {
     render() {
@@ -33,6 +34,7 @@ export function createControls(data: Store<State>): Controls {
       press('#goal-select', settings.goal);
       press('#speed-select', settings.speedCheck);
       press('#introduce-select', settings.introduce ? 'on' : 'off');
+      press('#autoplay-select', settings.autoplay ? 'on' : 'off');
       answerBy.hidden = settings.direction === 'match' || settings.direction === 'write';
       const listen = document.querySelector<HTMLButtonElement>('#direction-select [data-value="listen"]');
       if (listen) {

@@ -14,31 +14,45 @@ export function onVoicesChanged(callback: () => void): void {
 }
 
 let context: AudioContext | undefined;
-let playing: AudioBufferSourceNode | undefined;
+let playing: { source: AudioBufferSourceNode; volume: GainNode } | undefined;
+// A recording stopped part-way fades out over this many seconds, as cutting it off would click.
+const FADE = 0.03;
 // Counts what has been asked for, so a recording still loading doesn't start over a later one.
 let request = 0;
 const loaded = new Map<string, Promise<AudioBuffer>>();
 
 function stopRecording(): void {
   request++;
-  try {
-    playing?.stop();
-  } catch {
-    // It had already finished.
+  if (playing && context) {
+    const { source, volume } = playing;
+    const now = context.currentTime;
+    volume.gain.setValueAtTime(1, now);
+    volume.gain.linearRampToValueAtTime(0, now + FADE);
+    source.stop(now + FADE);
   }
   playing = undefined;
 }
 
-export function speak(text: string): void {
+// Stops whatever is being said.
+export function hush(): void {
   stopRecording();
-  if (!canSpeak || !text) return;
-  speechSynthesis.cancel();
+  if (canSpeak) speechSynthesis.cancel();
+}
+
+// Speaks with the browser's voice. Resolves once it has finished or been stopped.
+export function speak(text: string): Promise<void> {
+  hush();
+  if (!canSpeak || !text) return Promise.resolve();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'ja-JP';
   utterance.rate = 0.8;
   const voice = japaneseVoice();
   if (voice) utterance.voice = voice;
-  speechSynthesis.speak(utterance);
+  return new Promise(resolve => {
+    utterance.onend = () => resolve();
+    utterance.onerror = () => resolve();
+    speechSynthesis.speak(utterance);
+  });
 }
 
 // Decoded through Web Audio rather than played by an <audio> element, which Safari won't load from a service worker's
@@ -58,8 +72,7 @@ function load(audio: AudioContext, stem: string): Promise<AudioBuffer> {
 }
 
 async function playRecording(stem: string): Promise<void> {
-  stopRecording();
-  if (canSpeak) speechSynthesis.cancel();
+  hush();
   const asked = request;
   context ??= new AudioContext();
   const audio = context;
@@ -68,22 +81,29 @@ async function playRecording(stem: string): Promise<void> {
   if (asked !== request) return;
   const source = audio.createBufferSource();
   source.buffer = buffer;
-  source.connect(audio.destination);
-  source.start();
-  playing = source;
+  const volume = audio.createGain();
+  source.connect(volume).connect(audio.destination);
+  const started = { source, volume };
+  playing = started;
+  await new Promise<void>(resolve => {
+    source.onended = () => {
+      if (playing === started) playing = undefined;
+      resolve();
+    };
+    source.start();
+  });
 }
 
 // Whether a card can be heard: from its recording, or from the browser's voice.
 export const canSay = (item: KanaItem): boolean => canSpeak || recordingOf(item) !== undefined;
 
+// Whether it would be heard in Japanese. Without a Japanese voice the browser reads kana in whatever voice it has.
+export const canSayInJapanese = (item: KanaItem): boolean => recordingOf(item) !== undefined || hasJapaneseVoice();
+
 // Says a card: its recording if it has one, otherwise, or if the recording can't be played, the browser's voice.
-export function say(item: KanaItem): void {
+// Resolves once it has finished or been stopped.
+export function say(item: KanaItem): Promise<void> {
   const stem = recordingOf(item);
-  if (!stem || !('AudioContext' in window)) {
-    speak(spokenText(item));
-    return;
-  }
-  playRecording(stem).catch(() => {
-    speak(spokenText(item));
-  });
+  if (!stem || !('AudioContext' in window)) return speak(spokenText(item));
+  return playRecording(stem).catch(() => speak(spokenText(item)));
 }

@@ -36,8 +36,8 @@ test('a word list can be imported, practised and deleted', async ({ page }) => {
   // The new deck's row is picked, and its words come before the basic kana that are new too.
   await page.locator('#continue-btn').click();
   for (const [word, romaji] of [
-    ['ねこ', 'neko'],
-    ['みず', 'mizu'],
+    ['猫', 'neko'],
+    ['水', 'mizu'],
   ] as const) {
     await expect(prompt(page)).toContainText(word);
     await answer(page, romaji);

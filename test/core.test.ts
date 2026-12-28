@@ -15,6 +15,7 @@ import {
 import { formatSeconds, formatWait } from '../src/format.ts';
 import {
   getKana,
+  isWord,
   KANA,
   kanaForAnswer,
   longVowelSpellings,
@@ -128,6 +129,10 @@ test('personalPace is the median answer time once there is enough history', () =
   assert.equal(personalPace(stats, 'recall'), null);
   assert.equal(personalPace({ あ: timed(1000) }, 'read'), null);
   assert.equal(personalPace({ ...stats, やま: timed(99_000), ねこ: timed(99_000) }, 'read'), 1400);
+  const words = KANA.filter(isWord).slice(0, 9);
+  const wordStats: Stats = Object.fromEntries(words.map(word => [word.id, timed(9000)]));
+  assert.equal(personalPace(wordStats, 'read'), null);
+  assert.equal(personalPace(wordStats, 'read', true), 6000, 'words set their own pace, as the time of a character');
 });
 
 test('outcomeFor classifies peeks, misses and slow answers', () => {
@@ -160,13 +165,12 @@ test('a due kana answered correctly gets a longer gap', () => {
   assert.ok(result.due - NOW >= intervalFor(5));
 });
 
-test('a slow correct answer counts as right but keeps the box', () => {
+test('a slow correct answer still moves a card on while it is being learned', () => {
   const result = applyAnswer({ ...stat(3, NOW - 1), correct: 3, streak: 3, avgMs: 2000 }, 'slow', NOW, 8000);
-  assert.equal(result.box, 3);
+  assert.equal(result.box, 4);
   assert.equal(result.correct, 4);
-  assert.equal(result.due, NOW + intervalFor(3));
   assert.equal(result.avgMs, 3800);
-  assert.equal(applyAnswer(undefined, 'slow', NOW, 8000).box, 1);
+  assert.equal(applyAnswer(undefined, 'slow', NOW, 8000).box, 2);
 });
 
 test('answering early keeps the schedule unchanged', () => {

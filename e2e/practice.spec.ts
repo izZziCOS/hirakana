@@ -107,7 +107,7 @@ test('matching shows the other script as choices', async ({ page, seed }) => {
   await expect(feedback(page)).toContainText('Correct! あ = ア');
 });
 
-test('shows “Done for today” when nothing is due and the new limit is used up', async ({ page, seed }) => {
+test('suggests a break when cards are on their way back and the new limit is used up', async ({ page, seed }) => {
   const later = Date.now() + 10 * 60 * 1000;
   const stats = Object.fromEntries(
     ['あ', 'い', 'う', 'え', 'お'].map(kana => [kana, { correct: 1, wrong: 0, streak: 1, box: 2, due: later }]),
@@ -122,7 +122,9 @@ test('shows “Done for today” when nothing is due and the new limit is used u
   await expect(page.locator('#hero-title')).toHaveText('All caught up for now');
   await expect(page.locator('#continue-btn')).toHaveText('Practise anyway');
   await page.locator('#continue-btn').click();
-  await expect(page.getByRole('heading', { name: 'Done for today' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Take a break' })).toBeVisible();
+  await expect(page.locator('#done')).toContainText('5 cards you are learning are back in');
+  await expect(page.locator('#break-clock')).toHaveText(/^(10:00|9:\d\d)$/);
   await expect(page.locator('#done')).toContainText('learned 5 new ones');
 
   await page.getByRole('button', { name: 'Learn 5 more' }).click();

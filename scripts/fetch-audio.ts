@@ -1,19 +1,17 @@
 // Fetches recorded pronunciations into vendor/audio and lists them in src/audio-data.ts. Run with
 // `node scripts/fetch-audio.ts`; it needs ffmpeg and ffprobe, and network access only for what it hasn't downloaded yet.
 // See vendor/audio/README.md for where the recordings come from and what is done to them.
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 import { isGrammar, isKanji, isWord, KANA } from '../src/kana.ts';
 import '../src/kanji.ts';
 import type { KanaItem } from '../src/types.ts';
+import { convert } from './convert-audio.ts';
 import { ROOT } from './site.ts';
 
-const run = promisify(execFile);
 const USER_AGENT = 'KanaDojoAudioFetch/1.0 (https://github.com/izZziCOS/hirakana)';
 const CACHE = join(process.env.AUDIO_CACHE ?? tmpdir(), 'kana-dojo-audio');
 const OUT = join(ROOT, 'vendor', 'audio');
@@ -24,8 +22,6 @@ const COMMONS = 'https://commons.wikimedia.org/w/api.php';
 // Lingua Libre speakers whose recordings are used; recordings by learners would teach the wrong sounds.
 const SPEAKERS = ['Fukujinzuke', '葵心', 'CKali'];
 const LICENCES = new Set(['CC0', 'CC BY 3.0', 'CC BY 4.0', 'CC BY-SA 3.0', 'CC BY-SA 4.0']);
-const MIN_SECONDS = 0.1;
-const MAX_SECONDS = 4;
 
 interface Source {
   url: string;
@@ -146,59 +142,6 @@ async function download(source: Source): Promise<string> {
   return file;
 }
 
-const seconds = async (file: string): Promise<number> => {
-  const { stdout } = await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]);
-  return Number(stdout.trim());
-};
-
-const TRIM =
-  'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03,areverse,' +
-  'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.08,areverse';
-
-// Trims silence, evens out the level, and makes a small mono file. Returns its name, or null if it isn't usable.
-async function convert(input: string, stem: string): Promise<string | null> {
-  const output = join(OUT, `${stem}.mp3`);
-  const { stderr } = await run('ffmpeg', [
-    '-hide_banner',
-    '-i',
-    input,
-    '-af',
-    `${TRIM},volumedetect`,
-    '-f',
-    'null',
-    '-',
-  ]);
-  const peak = Number(/max_volume: (-?[\d.]+) dB/.exec(stderr)?.[1]);
-  if (!Number.isFinite(peak) || peak < -40) return null;
-  await run('ffmpeg', [
-    '-y',
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-i',
-    input,
-    '-af',
-    `${TRIM},volume=${(-3 - peak).toFixed(1)}dB`,
-    '-ac',
-    '1',
-    '-ar',
-    '24000',
-    '-b:a',
-    '48k',
-    '-map_metadata',
-    '-1',
-    '-id3v2_version',
-    '0',
-    output,
-  ]);
-  const length = await seconds(output);
-  if (length < MIN_SECONDS || length > MAX_SECONDS) {
-    await rm(output);
-    return null;
-  }
-  return `${stem}.mp3`;
-}
-
 // Hiragana and katakana are read the same, so a kana's sound is looked up in hiragana.
 const toHiragana = (kana: string): string =>
   kana.replace(/[ァ-ヶ]/g, char => String.fromCodePoint((char.codePointAt(0) ?? 0) - 0x60));
@@ -247,7 +190,7 @@ for (const item of [...kanaItems, ...wordItems]) {
   }
   const stem = createHash('sha256').update(source.url).digest('hex').slice(0, 10);
   if (!converted.has(stem)) {
-    const name = await convert(await download(source), stem);
+    const name = await convert(await download(source), OUT, stem);
     converted.set(stem, name);
     if (name) rows.push([name, source.author, source.licence, source.page, source.url].join('\t'));
     else console.warn(`Rejected ${source.url}`);

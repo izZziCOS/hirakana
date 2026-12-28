@@ -214,11 +214,6 @@
   white-space: nowrap;
 }
 
-.cell.kanji-only,
-.swatch.kanji-only {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
 /* A short way down a long page: each button scrolls to its part. */
 .progress-jump {
   display: flex;

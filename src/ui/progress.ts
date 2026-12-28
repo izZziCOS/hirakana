@@ -75,18 +75,14 @@ export function createProgress(
     const accuracy = stat && total ? `${Math.round((stat.correct / total) * 100)}%` : '';
     const review = stat?.box ? ` · due ${formatWait(stat.due - now)}` : '';
     const speed = stat?.avgMs ? ` · avg ${formatSeconds(stat.avgMs)}` : '';
-    const stage = stat?.kanjiOnly ? ' · stage 2: kanji only' : '';
     return html`<button
-      class="cell level-${level}${isWord(item) || isGrammar(item) ? ' word-cell' : ''}${isKanji(item) ? ' kanji-cell' : ''}${
-        stat?.kanjiOnly ? ' kanji-only' : ''
-      }"
+      class="cell level-${level}${isWord(item) || isGrammar(item) ? ' word-cell' : ''}${isKanji(item) ? ' kanji-cell' : ''}"
       data-open="${item.id}"
       style="${column === undefined ? '' : `grid-column:${column + 2}`}"
-      title="${`${item.kanji ? `${item.kanji} · ` : ''}${item.cloze ? `${item.kana} · ` : ''}${item.romaji} — ${LEVEL_LABEL[level]}${stage}${review}${speed}`}"
+      title="${`${item.kanji ? `${item.kanji} · ` : ''}${item.cloze ? `${item.kana} · ` : ''}${item.romaji} — ${LEVEL_LABEL[level]}${review}${speed}`}"
     >
-      <span class="cell-kana jp">${stat?.kanjiOnly ? (item.kanji ?? item.kana) : shortLabel(item)}</span
-      ><span class="cell-romaji">${item.romaji}</span><span class="cell-acc">${accuracy}</span
-      ><span class="visually-hidden">${LEVEL_LABEL[level]}${stage}</span>
+      <span class="cell-kana jp">${shortLabel(item)}</span><span class="cell-romaji">${item.romaji}</span
+      ><span class="cell-acc">${accuracy}</span><span class="visually-hidden">${LEVEL_LABEL[level]}</span>
     </button>`;
   }
 

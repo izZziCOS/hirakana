@@ -158,7 +158,6 @@ test('submitAnswer scores the card and updates both the session and saved state'
   assert.ok(result);
   assert.equal(result.outcome, 'correct');
   assert.equal(result.isCorrect, true);
-  assert.equal(result.wasNew, true);
   assert.equal(result.ms, 1500);
   assert.equal(result.session.card?.answered, true);
   assert.deepEqual([result.session.answered, result.session.correct, result.session.streak], [1, 1, 1]);
@@ -169,7 +168,8 @@ test('submitAnswer scores the card and updates both the session and saved state'
 
 test('submitAnswer records slow, wrong and peeked answers differently', () => {
   const state = vowelsOnly();
-  const slow = submitAnswer(state, withCard(cardFor('あ')), 'a', { now: NOW, clock: 7000 });
+  const reviewing = { ...state, stats: { あ: stat(4, NOW - 1) } };
+  const slow = submitAnswer(reviewing, withCard(cardFor('あ')), 'a', { now: NOW, clock: 7000 });
   assert.equal(slow?.outcome, 'slow');
 
   const wrong = submitAnswer(state, withCard(cardFor('あ')), 'o', { now: NOW, clock: 1000 });
@@ -186,17 +186,10 @@ test('submitAnswer records slow, wrong and peeked answers differently', () => {
 });
 
 test('feedbackNote explains what happened to the schedule', () => {
-  assert.equal(
-    feedbackNote({ outcome: 'correct', ms: 1500, wasNew: false, nextReview: 'in 1 h' }),
-    'Next review in 1 h · 1.5 s',
-  );
-  assert.equal(
-    feedbackNote({ outcome: 'correct', ms: null, wasNew: false, nextReview: 'in 1 h' }),
-    'Next review in 1 h',
-  );
-  assert.match(feedbackNote({ outcome: 'slow', ms: 9000, wasNew: false, nextReview: 'in 1 h' }), /its gap grows less/);
-  assert.doesNotMatch(feedbackNote({ outcome: 'slow', ms: 9000, wasNew: true, nextReview: 'in 1 min' }), /grows less/);
-  assert.match(feedbackNote({ outcome: 'peeked', ms: null, wasNew: true, nextReview: 'in 1 min' }), /peeked/);
+  assert.equal(feedbackNote({ outcome: 'correct', ms: 1500, nextReview: 'in 1 h' }), 'Next review in 1 h · 1.5 s');
+  assert.equal(feedbackNote({ outcome: 'correct', ms: null, nextReview: 'in 1 h' }), 'Next review in 1 h');
+  assert.match(feedbackNote({ outcome: 'slow', ms: 9000, nextReview: 'in 1 h' }), /its gap grows less/);
+  assert.match(feedbackNote({ outcome: 'peeked', ms: null, nextReview: 'in 1 min' }), /peeked/);
 });
 
 test('resetCard clears the card so a settings change can show it again', () => {

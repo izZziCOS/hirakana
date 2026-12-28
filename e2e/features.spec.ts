@@ -281,7 +281,7 @@ test('the done screen lists what was missed this session and drills it', async (
   await page.locator('#next-btn').click();
 
   const done = page.locator('#done');
-  await expect(done.getByRole('heading', { name: 'Done for today' })).toBeVisible();
+  await expect(done.getByRole('heading', { name: 'Take a break' })).toBeVisible();
   await expect(done).toContainText('Missed this session');
   await expect(done.locator('.missed-item')).toHaveText(['あ']);
   await done.getByRole('button', { name: 'Drill it again' }).click();

@@ -12,8 +12,8 @@ the browser. `SOURCES.tsv` lists every file with its author, licence and origina
   as listed for each file. Used for single kana and for words spelled in kana, where what was said is certain. Katakana
   use the recording of the hiragana with the same sound.
 
-**Changes made to the originals:** silence trimmed from both ends, the level evened out, and converted to mono MP3 at
-24 kHz and 48 kbit/s. These files are distributed under the same licence as their originals.
+**Changes made to the originals:** silence trimmed from both ends, the level evened out, whistling s and sh sounds
+softened, and converted to mono MP3 at 24 kHz and 48 kbit/s (see `scripts/convert-audio.ts`). These files are distributed under the same licence as their originals.
 
 Refresh them with `node scripts/fetch-audio.ts`, which needs ffmpeg and rewrites `src/audio-data.ts`. It checks each
 Lingua Libre file's licence and skips anything else, and rejects clips that are silent or outside 0.1 to 4 seconds.

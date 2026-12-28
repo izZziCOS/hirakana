@@ -62,7 +62,7 @@ export function createDialog(data: Store<State>, drill: StartDrill): KanaDialog 
     if (event.target === dialog) dialog.close();
   });
   speakButton.addEventListener('click', () => {
-    if (current) say(current);
+    if (current) void say(current);
   });
 
   function open(id: string): void {

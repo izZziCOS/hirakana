@@ -6,7 +6,6 @@ import {
   applyAnswer,
   boxForInterval,
   DAY,
-  intervalFor,
   isReview,
   LAPSE_BOX,
   levelOf,
@@ -123,13 +122,12 @@ test('the first review comes a day after the learning steps, and starts the memo
   assert.ok((missed.s ?? 0) < (clean.s ?? 0));
 });
 
-test('a learning step sets no memory, and a slow answer stays on its step', () => {
+test('a learning step sets no memory, and a slow answer finishes the steps too', () => {
   const learning = applyAnswer(undefined, 'correct', NOW, 1000);
   assert.equal(learning.s, undefined);
   const slow = applyAnswer(review({ box: 3, s: undefined, d: undefined }), 'slow', NOW);
-  assert.equal(slow.box, 3);
-  assert.equal(slow.s, undefined);
-  assert.equal(slow.due, NOW + intervalFor(3));
+  assert.equal(slow.box, 4);
+  assert.ok(slow.s, 'its memory starts with its first review');
 });
 
 test('a lapse keeps what the card still remembers and returns to that gap after the steps', () => {

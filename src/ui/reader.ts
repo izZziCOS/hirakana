@@ -126,7 +126,7 @@ export function createReader(
     render,
     id => dialog.open(id),
   );
-  onDelegate(els.list, '[data-speak]', button => speak(shown[Number(button.dataset.speak)]?.text ?? ''));
+  onDelegate(els.list, '[data-speak]', button => void speak(shown[Number(button.dataset.speak)]?.text ?? ''));
 
   data.subscribe(render);
   return { render };

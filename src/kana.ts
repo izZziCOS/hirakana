@@ -465,13 +465,13 @@ export const wordsWithKanji = (kanji: KanaItem): KanaItem[] => KANA.filter(word 
 const KANJI_GROUPS = new Set<GroupId>(KANJI_LEVELS.map(level => `k${level}` as const));
 export const isKanjiGroup = (group: GroupId): boolean => KANJI_GROUPS.has(group);
 
-// Kanji and words written in kanji show a reading under the kanji until they are mastered (see applyKanjiStage).
-export const hasReadingStage = (item: KanaItem): boolean => Boolean(item.kanji) || isKanji(item);
+// Kanji and words written in kanji, whose reading isn't in the prompt but can be asked for.
+export const hasHiddenReading = (item: KanaItem): boolean => Boolean(item.kanji) || isKanji(item);
 
 export const toKatakana = (hiragana: string): string =>
   hiragana.replace(/[ぁ-ゖ]/g, char => String.fromCharCode((char.codePointAt(0) ?? 0) + 0x60));
 
-// The reading shown under a kanji: its first on reading in katakana, otherwise its first kun reading in hiragana.
+// The reading shown for a kanji: its first on reading in katakana, otherwise its first kun reading in hiragana.
 export function mainReading(item: KanaItem): string {
   const [on] = item.readings?.on ?? [];
   return on ? toKatakana(on) : (item.readings?.kun[0] ?? '').replace('.', '');

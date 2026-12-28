@@ -1,10 +1,12 @@
 import { dayKey, forecast } from '../../days.ts';
 import { formatWait } from '../../format.ts';
 import { findKana } from '../../kana.ts';
-import { isSeen } from '../../schedule.ts';
+import { formatClock } from '../../mock-test.ts';
+import { isSeen, LEARN_AHEAD } from '../../schedule.ts';
 import {
   goalProgress,
   learnedToday,
+  learningBatch,
   NEW_BATCH,
   newLimit,
   practiceKeys,
@@ -14,6 +16,7 @@ import {
 } from '../../session.ts';
 import { readableWords } from '../../reading.ts';
 import { combinedDays } from '../../state.ts';
+import { suggestions } from '../../suggestions.ts';
 import type { KanaItem, Session, State } from '../../types.ts';
 import { jp } from '../dom.ts';
 import { shortLabel } from '../grammar.ts';
@@ -26,8 +29,6 @@ export function readableLine(state: State): Html | null {
   return html`You can read <strong>${words.length}</strong> word${words.length === 1 ? '' : 's'} now, such as
     ${examples.flatMap((example, i) => (i ? [html`, `, example] : [example]))}.`;
 }
-
-const poolKeys = (state: State): string[] => practiceKeys(state);
 
 const nextDue = (state: State, keys: string[]): number | undefined =>
   keys
@@ -58,24 +59,65 @@ function missedSection(items: KanaItem[]): Html {
   </section>`;
 }
 
-export function doneScreen(state: State, session: Session, now: number): Html {
-  const keys = poolKeys(state);
-  const { held } = todaySummary(state, session, now);
+// Cards on their first steps come back within the hour, so a sitting ends in a break rather than for the day.
+function breakHeading(count: number, wait: number): Html {
+  const back = count === 1 ? 'A card you are learning is' : `${count} cards you are learning are`;
+  return html`<div class="done-mark jp" aria-hidden="true">休</div>
+    <h2>Take a break</h2>
+    <p>${back} back in <strong id="break-clock" role="timer">${formatClock(wait / 1000)}</strong>.</p>`;
+}
+
+function suggestionSection(state: State): Html | false {
+  const found = suggestions(state);
+  return (
+    found.length > 0 &&
+    html`<section class="done-next" aria-labelledby="done-next-title">
+      <h3 id="done-next-title">What’s next</h3>
+      <p class="muted">You’ve met every card you picked. Add something new; what you know keeps coming back.</p>
+      <ul class="next-list">
+        ${found.map(
+          ({ id, label, detail }) =>
+            html`<li>
+              <button type="button" class="next-option" data-suggestion="${id}">
+                <strong>${label}</strong><span class="muted small">${detail}</span>
+              </button>
+            </li>`,
+        )}
+      </ul>
+    </section>`
+  );
+}
+
+export function doneScreen(state: State, session: Session, now: number, voice = true): Html {
+  const keys = practiceKeys(state, voice);
+  const batch = learningBatch(state, now, voice);
+  const { due, held } = todaySummary(state, session, now);
   const limit = state.settings.reviewsPerDay + session.bonusReviews;
   const today = combinedDays(state)[dayKey(now)];
   const upcoming = nextDue(state, keys);
   const tomorrow = forecast(state.stats, keys, now, 2)[1] ?? 0;
   const unseen = keys.filter(key => !isSeen(state.stats, key)).length;
   const later = [
-    upcoming ? `Next review ${formatWait(upcoming - now)}` : '',
+    upcoming && !batch ? `Next review ${formatWait(upcoming - now)}` : '',
     tomorrow ? `${tomorrow} due tomorrow` : '',
   ]
     .filter(Boolean)
     .join(' · ');
 
+  const wait = batch ? batch.readyAt - now : 0;
+  const canFinish = batch !== null && wait <= LEARN_AHEAD;
+  // Cards that came due while this was on screen go before anything else.
+  const heading = due
+    ? html`<div class="done-mark jp" aria-hidden="true">始</div>
+        <h2>${due === 1 ? 'A card is' : `${due} cards are`} ready</h2>`
+    : batch
+      ? breakHeading(batch.keys.length, wait)
+      : html`<div class="done-mark jp" aria-hidden="true">済</div>
+          <h2>Done for today</h2>`;
+  const more = due || canFinish ? 'ghost' : 'primary';
+
   return html`
-    <div class="done-mark jp" aria-hidden="true">済</div>
-    <h2>Done for today</h2>
+    ${heading}
     <p>
       You answered <strong>${today?.answers ?? 0}</strong> cards today and learned
       <strong>${today?.learned ?? 0}</strong> new ones.
@@ -92,13 +134,16 @@ export function doneScreen(state: State, session: Session, now: number): Html {
     ${missedItems(session).length > 0 && missedSection(missedItems(session))}
     ${readableLine(state) && html`<p class="readable-line">${readableLine(state)}</p>`}
     <div class="done-actions">
+      ${due > 0 && html`<button class="primary" data-done="continue">Continue</button>`}
+      ${!due && canFinish && html`<button class="primary" data-done="finish">Finish them now</button>`}
       ${
         held > 0 &&
-        html`<button class="primary" data-done="reviews">Review ${Math.min(REVIEW_BATCH, held)} more</button>`
+        html`<button class="${more}" data-done="reviews">Review ${Math.min(REVIEW_BATCH, held)} more</button>`
       }
-      ${unseen > 0 && html`<button class="primary" data-done="more">Learn ${Math.min(NEW_BATCH, unseen)} more</button>`}
+      ${unseen > 0 && html`<button class="${more}" data-done="more">Learn ${Math.min(NEW_BATCH, unseen)} more</button>`}
       <button class="ghost" data-done="extra">Extra practice</button>
     </div>
+    ${unseen === 0 && suggestionSection(state)}
   `;
 }
 
@@ -128,7 +173,7 @@ export function sessionBar(state: State, session: Session, now: number): Html {
     return html`<span title="${record}">Answered <strong>${session.answered}</strong>${hiddenNote(record)}</span
       >${goalBar}`;
   }
-  const keys = poolKeys(state);
+  const keys = practiceKeys(state);
   const { due, newLeft } = todaySummary(state, session, now);
   const upcoming = nextDue(state, keys);
   const dueNotes = [

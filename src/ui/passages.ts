@@ -197,7 +197,7 @@ export function createPassages(
   );
   onDelegate(container, '[data-speak]', button => {
     const paragraph = open?.paragraphs[Number(button.dataset.speak)];
-    if (paragraph) speak(readingOf(parseSentence(paragraph[0])));
+    if (paragraph) void speak(readingOf(parseSentence(paragraph[0])));
   });
 
   return { render };

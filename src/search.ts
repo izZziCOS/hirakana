@@ -1,4 +1,4 @@
-import { meaningKey } from './choices.ts';
+import { meaningKey } from './meanings.ts';
 import { KANA, readingRomaji, toKatakana } from './kana.ts';
 import type { KanaItem } from './types.ts';
 

@@ -1,6 +1,6 @@
 import {
   findKana,
-  hasReadingStage,
+  hasHiddenReading,
   isKanji,
   isWord,
   kanaForAnswer,
@@ -27,8 +27,7 @@ export function introMarkup(item: KanaItem): Html {
   return html`<strong>${item.romaji}</strong>`;
 }
 
-export function promptLabel(item: KanaItem, direction: Direction, mode: Mode, kanjiOnly = false): string {
-  if (kanjiOnly) return `${GROUP_LABEL[item.group]} · stage 2: kanji only`;
+export function promptLabel(item: KanaItem, direction: Direction, mode: Mode): string {
   const action = mode === 'type' ? 'Type' : 'Pick';
   if (direction === 'recall')
     return `${action} the ${isWord(item) ? 'word' : item.script} · ${GROUP_LABEL[item.group]}`;
@@ -64,10 +63,11 @@ export const choiceButtons = (choices: string[], kanaOptions: boolean): Html[] =
       </button>`,
   );
 
-export const promptMarkup = (item: KanaItem, kanjiOnly = false): Html =>
-  hasReadingStage(item)
+// Kanji are shown without their reading, unless they are being introduced or it was asked for.
+export const promptMarkup = (item: KanaItem, withReading = false): Html =>
+  hasHiddenReading(item)
     ? html`<span class="prompt-kanji">${item.kanji ?? item.kana}</span>${
-          !kanjiOnly && html`<span class="prompt-reading">${isKanji(item) ? mainReading(item) : item.kana}</span>`
+          withReading && html`<span class="prompt-reading">${isKanji(item) ? mainReading(item) : item.kana}</span>`
         }`
     : html`${item.kana}`;
 

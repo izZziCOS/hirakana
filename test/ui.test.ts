@@ -30,7 +30,7 @@ test('result messages explain the answer in every direction', () => {
 
 test('JLPT words show their kanji next to the kana', () => {
   const head = getKana('あたま');
-  assert.equal(text(toMarkup(promptMarkup(head))), '頭あたま');
+  assert.equal(text(toMarkup(promptMarkup(head, true))), '頭あたま');
   assert.equal(text(toMarkup(promptMarkup(getKana('やま')))), 'やま');
   assert.equal(text(toMarkup(resultMessage(head, 'read', true, 'atama'))), 'Correct! 頭 (あたま) = atama');
   assert.equal(text(toMarkup(resultMessage(head, 'read', false, null))), '頭 (あたま) is “atama”.');

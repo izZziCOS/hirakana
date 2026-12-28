@@ -48,7 +48,7 @@ export const isReview = (stat: Stat | undefined): boolean => (stat?.box ?? 0) >=
 export const isDueReview = (stats: Stats, key: string, now: number): boolean =>
   isReview(stats[key]) && isDue(stats, key, now);
 
-// The step a gap has reached, which is what mastery, readiness and the kanji stages go by.
+// The step a gap has reached, which is what mastery and readiness go by.
 export function boxForInterval(interval: number): number {
   const box = INTERVALS.findLastIndex(step => step <= interval);
   return Math.max(box, REVIEW_BOX);
@@ -83,6 +83,8 @@ export function levelOf(stat: Stat | undefined): Level {
 }
 
 export const PACE_SAMPLE_SIZE = 8;
+// How much longer a word or a meaning may take than a single character.
+const WORD_TIME = 1.5;
 
 export function baseThreshold(item: KanaItem, mode: Mode, direction: Direction = 'read'): number {
   if (direction === 'write') return Infinity;
@@ -90,20 +92,23 @@ export function baseThreshold(item: KanaItem, mode: Mode, direction: Direction =
   const base = (mode === 'choose' ? 4000 : typed) + (direction === 'listen' ? 1000 : 0);
   // A gap in a sentence takes the whole sentence to read.
   if (direction === 'cloze') return base * 2;
-  return isWord(item) || direction === 'meaning' ? base * 1.5 : base;
+  return isWord(item) || direction === 'meaning' ? base * WORD_TIME : base;
 }
 
-export function personalPace(stats: Stats, direction: Direction): number | null {
+// The learner's usual time for a direction, as the time a single character would take. Words are timed apart from
+// characters, as they take longer to read and type; `words` says which of the two is asked for.
+export function personalPace(stats: Stats, direction: Direction, words = false): number | null {
   const times = Object.entries(stats)
     .filter(([key]) => {
       const { direction: statDirection, kana } = parseStatKey(key);
       const item = findKana(kana);
-      return statDirection === direction && item !== undefined && !isWord(item);
+      return statDirection === direction && item !== undefined && isWord(item) === words;
     })
     .flatMap(([, stat]) => (stat.avgMs ? [stat.avgMs] : []))
     .sort((a, b) => a - b);
   if (times.length < PACE_SAMPLE_SIZE) return null;
-  return times[Math.floor(times.length / 2)] ?? null;
+  const median = times[Math.floor(times.length / 2)];
+  return median === undefined ? null : median / (words ? WORD_TIME : 1);
 }
 
 export function slowThreshold(
@@ -114,7 +119,7 @@ export function slowThreshold(
 ): number {
   const base = baseThreshold(item, mode, direction);
   if (pace === null) return base;
-  const personal = pace * 2 * (isWord(item) || direction === 'meaning' ? 1.5 : 1);
+  const personal = pace * 2 * (isWord(item) || direction === 'meaning' ? WORD_TIME : 1);
   return Math.min(base * 2, Math.max(base * 0.6, personal));
 }
 
@@ -168,8 +173,10 @@ export function applyAnswer(
       const grade = outcome === 'correct' ? GOOD : HARD;
       return scheduleByMemory(withMemory(stat, afterRecall(memoryOf(stat), elapsedDays, grade)), now, random);
     }
-    if (outcome === 'slow' || stat.box < REVIEW_BOX - 1) {
-      stat.box = outcome === 'correct' ? (stat.box ? stat.box + 1 : 2) : Math.max(stat.box, 1);
+    // A card still being learned moves on however long it took: being slow at first is part of learning, and new cards
+    // wait while too many are on the first step.
+    if (stat.box < REVIEW_BOX - 1) {
+      stat.box = stat.box ? stat.box + 1 : 2;
       stat.due = now + intervalFor(stat.box);
       return stat;
     }
@@ -203,30 +210,6 @@ export const isLeech = (stat: Stat | undefined): boolean =>
   stat.wrong >= LEECH_MISSES &&
   stat.box < MASTERED_BOX &&
   stat.wrong * 3 >= stat.correct + stat.wrong;
-
-export const KANJI_ONLY_BOX = 2;
-
-// Kanji and words with a kanji spelling are learned in two stages: first with the reading under the kanji, then, once
-// mastered, from the kanji alone, starting back in learning. With the reading in view a right answer says little about
-// remembering it, so the kanji alone starts with a new memory. A miss or a peek brings the reading back.
-export function applyKanjiStage(stat: Stat, outcome: Outcome): Stat {
-  if (stat.kanjiOnly) {
-    if (outcome === 'correct' || outcome === 'slow') return stat;
-    const shown = { ...stat };
-    delete shown.kanjiOnly;
-    return shown;
-  }
-  if (outcome !== 'correct' || stat.box < MASTERED_BOX) return stat;
-  const promoted: Stat = {
-    ...stat,
-    kanjiOnly: true,
-    box: KANJI_ONLY_BOX,
-    due: stat.last + intervalFor(KANJI_ONLY_BOX),
-  };
-  delete promoted.s;
-  delete promoted.d;
-  return promoted;
-}
 
 function weightOf(stats: Stats, key: string): number {
   const stat = stats[key];
@@ -425,5 +408,39 @@ export function spreadReviews(
     const stat = stats[key];
     if (day && stat) moved[key] = { ...stat, due: startOfDayAfter(day), moved: now };
   });
+  return moved;
+}
+
+// Cards on the short learning steps come back within the hour. Those due close together are waited for as one batch.
+const BATCH_SPAN = 15 * MINUTE;
+// A batch no further off than this may be finished straight away instead of waited for.
+export const LEARN_AHEAD = 15 * MINUTE;
+
+export interface LearningBatch {
+  keys: string[];
+  // When the last of them is back.
+  readyAt: number;
+}
+
+// The cards still being learned that come back next, within the next hour or so, or null if none do.
+export function nextLearningBatch(stats: Stats, keys: string[], now: number): LearningBatch | null {
+  const waiting = keys
+    .map(key => ({ key, stat: stats[key] }))
+    .filter(({ stat }) => stat !== undefined && stat.box > 0 && !isReview(stat) && stat.due > now)
+    .map(({ key, stat }) => ({ key, due: stat?.due ?? 0 }))
+    .sort((a, b) => a.due - b.due);
+  const [soonest] = waiting;
+  if (!soonest || soonest.due - now > HOUR) return null;
+  const batch = waiting.filter(({ due }) => due - soonest.due <= BATCH_SPAN);
+  return { keys: batch.map(({ key }) => key), readyAt: batch.at(-1)?.due ?? soonest.due };
+}
+
+// Makes these cards due now, so answering them counts.
+export function bringForward(stats: Stats, keys: string[], now: number): Stats {
+  const moved = { ...stats };
+  for (const key of keys) {
+    const stat = stats[key];
+    if (stat && stat.due > now) moved[key] = { ...stat, due: now, moved: now };
+  }
   return moved;
 }

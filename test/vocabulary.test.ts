@@ -17,7 +17,7 @@ import {
 } from '../src/kana.ts';
 import { readableWords } from '../src/reading.ts';
 import { knowsKanjiOf, pickNext } from '../src/schedule.ts';
-import { defaultState, migrateState, recordAnswer } from '../src/state.ts';
+import { migrateState } from '../src/state.ts';
 import { toMarkup } from '../src/ui/html.ts';
 import { GROUP_LABEL } from '../src/ui/labels.ts';
 import { meaningPromptMarkup, placeholderFor, promptLabel, resultMessage } from '../src/ui/practice/card.ts';
@@ -151,18 +151,6 @@ test('a word is recalled from its meaning, typed in kana or romaji or picked fro
   const meanings = buildChoices(cat, { direction: 'meaning', random: () => 0.3 });
   assert.equal(new Set(meanings).size, 4);
   assert.equal(meanings.filter(meaning => isCorrectAnswer(cat, 'meaning', meaning)).length, 1);
-});
-
-test('recalling a word doesn’t move it to the kanji-only stage', () => {
-  const one = getKana('ひとつ');
-  const mastered = { correct: 9, wrong: 0, streak: 9, box: 5, due: 0, last: 0 };
-  const state = { ...defaultState(), stats: { 'recall:ひとつ': mastered, 'meaning:ひとつ': mastered } };
-  const answer = (direction: 'recall' | 'meaning') =>
-    recordAnswer(state, { item: one, direction, outcome: 'correct', given: null, ms: 900, now: 1, run: 1 }).stats[
-      `${direction}:ひとつ`
-    ];
-  assert.equal(answer('recall')?.kanjiOnly, undefined);
-  assert.equal(answer('meaning')?.kanjiOnly, true);
 });
 
 test('word cards say what to give and explain the answer', () => {

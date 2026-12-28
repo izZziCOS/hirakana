@@ -55,7 +55,7 @@ test('writing is untimed, has no choices and no typo button', () => {
   assert.match(emptyMessage(wordsOnly.settings, null), /Writing works with single kana and kanji/);
 });
 
-test('writing keeps its own record and never hides kanji readings', () => {
+test('writing keeps its own record', () => {
   const water = getKana('水');
   const mastered = { correct: 4, wrong: 0, streak: 4, box: MASTERED_BOX, due: NOW, last: NOW };
   let state = migrateState({ version: 5, stats: { 'write:水': mastered } });
@@ -69,7 +69,7 @@ test('writing keeps its own record and never hides kanji readings', () => {
     now: NOW,
     run: 1,
   });
-  assert.equal(state.stats['write:水']?.kanjiOnly, undefined);
+  assert.ok((state.stats['write:水']?.box ?? 0) >= MASTERED_BOX);
 });
 
 test('write cards name the character without showing it', () => {

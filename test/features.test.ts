@@ -92,10 +92,11 @@ test('a typo can be forgiven only after a wrong typed answer', () => {
 });
 
 test('turning the speed check off means slow answers still count fully', () => {
-  const slow = submitAnswer(vowels(), sessionWith('あ'), 'a', { now: NOW, clock: 30_000 });
-  assert.equal(slow?.outcome, 'slow');
-  const off = submitAnswer(vowels({ speedCheck: 'off' }), sessionWith('あ'), 'a', { now: NOW, clock: 30_000 });
-  assert.equal(off?.outcome, 'correct');
+  const review = { correct: 3, wrong: 0, streak: 3, box: 5, due: NOW - 1, last: NOW - 86_400_000 };
+  const answer = (state: State) =>
+    submitAnswer({ ...state, stats: { あ: review } }, sessionWith('あ'), 'a', { now: NOW, clock: 30_000 })?.outcome;
+  assert.equal(answer(vowels()), 'slow');
+  assert.equal(answer(vowels({ speedCheck: 'off' })), 'correct');
 });
 
 test('goalProgress and justReachedGoal follow the session goal', () => {

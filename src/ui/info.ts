@@ -71,9 +71,7 @@ function recordText(item: KanaItem, state: State, now: number): Html {
       html`<div>
         <span class="muted">${DIRECTION_LABEL[direction]}:</span> ${stat.correct} right · ${stat.wrong}
         wrong${stat.avgMs ? ` · avg ${formatSeconds(stat.avgMs)}` : ''} · due ${formatWait(stat.due - now)}
-        <span class="pill level-${level}">${LEVEL_LABEL[level]}</span>${
-          stat.kanjiOnly && html` <span class="pill">Stage 2: kanji only</span>`
-        }
+        <span class="pill level-${level}">${LEVEL_LABEL[level]}</span>
       </div>`,
     ];
   });

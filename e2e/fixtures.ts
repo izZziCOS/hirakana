@@ -109,6 +109,12 @@ export async function openApp(page: Page, path = '/'): Promise<void> {
     }
   }, STORAGE_KEY);
   await page.goto(path);
+  // Until the app has started, or said why it can't, a click does nothing. Progress with kanji in it takes longer.
+  await page.waitForFunction(
+    () =>
+      document.documentElement.dataset.ready === 'true' ||
+      document.querySelector<HTMLElement>('#app-error')?.hidden === false,
+  );
 }
 
 // The Learn tab opens on the home screen; Continue starts (or resumes) practice.

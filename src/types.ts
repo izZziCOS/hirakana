@@ -184,8 +184,8 @@ export interface Stat {
   due: number;
   last: number;
   avgMs?: number;
-  kanjiOnly?: boolean;
-  // When catch-up last moved its review to a later day, so syncing passes the move on.
+  // When its due time was last moved without an answer, by catch-up to a later day or by finishing a batch early, so
+  // syncing passes the move on.
   moved?: number;
   // Its memory (see fsrs.ts), from its first review on: its stability, the days until the chance of remembering falls
   // to 90%, and its difficulty, how hard it has proved from 1 to 10. Short names, as every card saves them.
@@ -244,6 +244,8 @@ export interface Settings {
   kanaPad: boolean;
   // Show a character before testing it the first time.
   introduce: boolean;
+  // Say the card once it has been answered.
+  autoplay: boolean;
 }
 
 export interface State {

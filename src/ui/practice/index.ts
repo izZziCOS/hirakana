@@ -1,7 +1,7 @@
 import { answerOf } from '../../choices.ts';
 import { formatWait } from '../../format.ts';
 import { writingAnswer } from '../../handwriting.ts';
-import { hasReadingStage, isKanji, isWord, normalizeAnswer, statKey } from '../../kana.ts';
+import { hasHiddenReading, isKanji, isWord, normalizeAnswer, statKey } from '../../kana.ts';
 import { milestonesOf } from '../../milestones.ts';
 import {
   ADVANCE_DELAY,
@@ -13,8 +13,10 @@ import {
   endDrill,
   feedbackNote,
   finishIntro,
+  finishNow,
   forgiveTypo,
   justReachedGoal,
+  learningBatch,
   learnMore,
   reviewMore,
   ALL_SUSPENDED_MESSAGE,
@@ -26,8 +28,10 @@ import {
   submitAnswer,
   undoAnswer,
 } from '../../session.ts';
+import { formatClock } from '../../mock-test.ts';
 import { isLeech } from '../../schedule.ts';
 import { isSuspended, rowsSummary, updateSettings } from '../../state.ts';
+import { suggestions } from '../../suggestions.ts';
 import type { AppStores } from '../../store.ts';
 import type { Card, KanaItem, Session } from '../../types.ts';
 import { codePoints } from '../../util.ts';
@@ -37,7 +41,7 @@ import { clozePromptMarkup } from '../grammar.ts';
 import { html, setHtml } from '../html.ts';
 import { renderInfo } from '../info.ts';
 import { DIRECTION_LABEL, KIND_BADGE, SCRIPT_LABEL } from '../labels.ts';
-import { canSay, hasJapaneseVoice, onVoicesChanged, say } from '../speech.ts';
+import { canSay, canSayInJapanese, hasJapaneseVoice, hush, onVoicesChanged, say } from '../speech.ts';
 import { mountStrokeOrder } from '../strokes.ts';
 import { mountWritingPad } from '../writing.ts';
 import {
@@ -61,6 +65,10 @@ export interface Practice {
 }
 
 const COMPOSITION_GRACE_MS = 80;
+// The next card waits for the sound of this one to finish, but no longer than this: some voices never say they have.
+const LONGEST_SOUND_MS = 5000;
+
+const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
 
 function practiceElements() {
   return {
@@ -68,6 +76,7 @@ function practiceElements() {
     script: $('#card-script'),
     badge: $('#card-badge'),
     prompt: $('#kana'),
+    reading: $('#reading-btn', HTMLButtonElement),
     intro: $('#card-intro'),
     learn: $('#learn-btn', HTMLButtonElement),
     done: $('#done'),
@@ -104,18 +113,48 @@ export function createPractice(
 ): Practice {
   const els = practiceElements();
   let advanceTimer: number | undefined;
+  // Counts the cards shown and answers given, so waiting for a sound doesn't move on from a later card.
+  let turn = 0;
+  let breakTimer: number | undefined;
   let composing = false;
   let compositionEndedAt = -Infinity;
 
   const settings = () => data.get().settings;
   const modeOf = (card: Card) => effectiveMode(settings(), card.direction);
 
-  function resetCard(): void {
+  function cancelAdvance(): void {
+    turn++;
     window.clearTimeout(advanceTimer);
+  }
+
+  // Moves on after a moment to read the result, once the card has been said.
+  function advanceAfter(delay: number, said: Promise<void>): void {
+    const asked = turn;
+    advanceTimer = window.setTimeout(() => {
+      void Promise.race([said, wait(LONGEST_SOUND_MS)]).then(() => {
+        if (asked === turn) next();
+      });
+    }, delay);
+  }
+
+  function resetCard(): void {
+    cancelAdvance();
+    window.clearInterval(breakTimer);
     els.card.classList.remove('is-correct', 'is-wrong', 'is-empty');
     els.script.textContent = '';
     els.badge.hidden = true;
-    const parts = [els.prompt, els.intro, els.done, els.form, els.pad, els.choices, els.writePad, els.skip, els.typo];
+    const parts = [
+      els.prompt,
+      els.reading,
+      els.intro,
+      els.done,
+      els.form,
+      els.pad,
+      els.choices,
+      els.writePad,
+      els.skip,
+      els.typo,
+    ];
     [...parts, els.undo, els.nextButton, els.learn, els.speak, els.info].forEach(el => {
       el.hidden = true;
     });
@@ -172,31 +211,30 @@ export function createPractice(
         : isRomaji
           ? card.item.romaji
           : card.item.kana;
-    const withKanji = !listening && !isRomaji && hasReadingStage(card.item);
-    const kanjiOnly = withKanji && Boolean(data.get().stats[statKey(card.item, direction)]?.kanjiOnly);
+    const withKanji = !listening && !isRomaji && hasHiddenReading(card.item);
     const filling = direction === 'cloze';
     els.prompt.hidden = false;
     if (filling) setHtml(els.prompt, clozePromptMarkup(card.item, data.get().stats));
     else if (fromMeaning) setHtml(els.prompt, meaningPromptMarkup(card.item));
     else if (writingKanji) setHtml(els.prompt, writePromptMarkup(card.item));
-    else if (withKanji) setHtml(els.prompt, promptMarkup(card.item, kanjiOnly));
+    else if (withKanji) setHtml(els.prompt, promptMarkup(card.item, card.revealed));
     else els.prompt.textContent = prompt;
     els.prompt.classList.toggle('has-kanji', withKanji || writingKanji);
     sizePrompt(prompt, isRomaji, listening, filling);
     els.prompt.classList.toggle('is-meaning', fromMeaning);
 
-    const label = promptLabel(card.item, direction, modeOf(card), kanjiOnly);
+    const label = promptLabel(card.item, direction, modeOf(card));
     els.script.textContent = settings().direction === 'mixed' ? `${DIRECTION_LABEL[direction]} · ${label}` : label;
+    // In Read the reading is the answer, so asking for it is a peek; in Meaning it only helps.
+    els.reading.hidden = !withKanji || card.revealed;
+    els.reading.textContent = direction === 'read' ? 'Show reading · counts as a peek' : 'Show reading';
     els.badge.hidden = false;
     els.badge.textContent = KIND_BADGE[card.kind];
     els.badge.className = `badge badge-${card.kind}`;
-    els.badge.title =
-      card.kind === 'ahead'
-        ? 'Nothing is due right now, so this is extra practice and won’t move it forward in your schedule.'
-        : '';
+    els.badge.title = card.kind === 'ahead' ? 'Nothing is due right now, so this is extra practice.' : '';
     if (listening) {
       els.speak.hidden = false;
-      if (isActive()) say(card.item);
+      if (isActive()) void say(card.item);
     }
   }
 
@@ -204,8 +242,8 @@ export function createPractice(
   function renderIntro(card: Card): void {
     const { item } = card;
     els.prompt.hidden = false;
-    setHtml(els.prompt, item.cloze ? clozePromptMarkup(item, data.get().stats, true) : promptMarkup(item));
-    els.prompt.classList.toggle('has-kanji', hasReadingStage(item));
+    setHtml(els.prompt, item.cloze ? clozePromptMarkup(item, data.get().stats, true) : promptMarkup(item, true));
+    els.prompt.classList.toggle('has-kanji', hasHiddenReading(item));
     sizePrompt(item.kana, false, false, Boolean(item.cloze));
     els.prompt.classList.remove('is-meaning');
     const kind = item.cloze ? 'Grammar point' : isKanji(item) ? 'Kanji' : SCRIPT_LABEL[item.script];
@@ -223,7 +261,7 @@ export function createPractice(
     setHtml(els.infoBody, renderInfo(item, data.get(), Date.now(), { intro: true }));
     void mountStrokeOrder(els.infoBody.querySelector<HTMLElement>('.stroke-order'));
     if (isActive()) {
-      if (canSay(item)) say(item);
+      if (canSay(item)) void say(item);
       els.learn.focus();
     }
   }
@@ -345,6 +383,7 @@ export function createPractice(
     els.check.hidden = true;
     els.pad.hidden = true;
     els.skip.hidden = true;
+    els.reading.hidden = true;
     els.typo.hidden = !canForgiveTypo(state, session.get());
     els.undo.hidden = !session.get().undo;
     els.nextButton.hidden = false;
@@ -363,7 +402,24 @@ export function createPractice(
     setHtml(els.session, sessionBar(data.get(), session.get(), Date.now()));
   }
 
+  // What there is to do once nothing is left to show. While cards are on their way back it counts down to them.
+  function renderDone(): void {
+    window.clearInterval(breakTimer);
+    const now = Date.now();
+    const voice = hasJapaneseVoice();
+    const batch = learningBatch(data.get(), now, voice);
+    els.done.hidden = false;
+    setHtml(els.done, doneScreen(data.get(), session.get(), now, voice));
+    if (!batch) return;
+    breakTimer = window.setInterval(() => {
+      const left = batch.readyAt - Date.now();
+      if (left <= 0) renderDone();
+      else $('#break-clock').textContent = formatClock(left / 1000);
+    }, 1000);
+  }
+
   function next(): void {
+    hush();
     resetCard();
     const step = chooseNext(data.get(), session.get(), { now: Date.now(), voice: hasJapaneseVoice() });
     session.update(s => showCard(s, step, performance.now(), document.hidden));
@@ -371,8 +427,7 @@ export function createPractice(
     if (card) {
       renderCard(card);
     } else if (step.status === 'done') {
-      els.done.hidden = false;
-      setHtml(els.done, doneScreen(data.get(), session.get(), Date.now()));
+      renderDone();
     } else if (step.status === 'empty') {
       renderEmpty(step.message);
     }
@@ -382,13 +437,17 @@ export function createPractice(
   function apply(result: AnswerResult | null, before: Session): void {
     const card = result?.session.card;
     if (!result || !card) return;
-    window.clearTimeout(advanceTimer);
+    cancelAdvance();
     const milestones = milestonesOf(data.get().stats, result.state.stats, card.item, card.direction, settings().script);
     session.update(() => result.session);
     data.update(() => result.state);
     renderResult(card, result, card.given, justReachedGoal(settings(), before, result.session), milestones);
+    // A listening card has just been heard, so it is only said again after a miss.
+    const heard = card.direction === 'listen' && result.isCorrect;
+    const says = settings().autoplay && !heard && isActive() && canSayInJapanese(card.item);
+    const said = says ? say(card.item) : Promise.resolve();
     const delay = ADVANCE_DELAY[result.outcome];
-    if (delay !== undefined && !milestones.length) advanceTimer = window.setTimeout(next, delay);
+    if (delay !== undefined && !milestones.length) advanceAfter(delay, said);
   }
 
   function submit(given: string | null): void {
@@ -441,8 +500,24 @@ export function createPractice(
   });
 
   els.done.addEventListener('click', event => {
+    const chosen = (event.target as Element).closest<HTMLElement>('[data-suggestion]')?.dataset.suggestion;
+    const suggestion = suggestions(data.get()).find(({ id }) => id === chosen);
+    if (suggestion) {
+      // Changing what is practised brings up the next card.
+      data.update(state => updateSettings(state, suggestion.changes));
+      return;
+    }
     const button = (event.target as Element).closest<HTMLElement>('[data-done]');
     if (!button) return;
+    if (button.dataset.done === 'continue') {
+      next();
+      return;
+    }
+    if (button.dataset.done === 'finish') {
+      data.update(state => finishNow(state, Date.now()));
+      next();
+      return;
+    }
     if (button.dataset.done === 'missed') {
       const items = missedItems(session.get());
       session.update(clearMissed);
@@ -469,14 +544,22 @@ export function createPractice(
 
   els.prompt.addEventListener('click', () => {
     const { card } = session.get();
-    if (card?.direction === 'listen' || card?.intro) say(card.item);
+    if (card?.direction === 'listen' || card?.intro) void say(card.item);
+  });
+  els.reading.addEventListener('click', () => {
+    const { card } = session.get();
+    if (!card || card.answered) return;
+    if (card.direction === 'read') session.update(revealCard);
+    setHtml(els.prompt, promptMarkup(card.item, true));
+    els.reading.hidden = true;
+    if (modeOf(card) === 'type') els.input.focus();
   });
   els.skip.addEventListener('click', () => submit(null));
   els.nextButton.addEventListener('click', next);
   els.learn.addEventListener('click', learn);
   els.speak.addEventListener('click', () => {
     const item = session.get().card?.item;
-    if (item) say(item);
+    if (item) void say(item);
   });
   els.drillExit.addEventListener('click', () => {
     session.update(endDrill);
@@ -562,12 +645,14 @@ export function createPractice(
     next,
     focus() {
       const { card } = session.get();
+      // Coming back to a finished session, something may have come due since.
+      if (!card) next();
       if (!card || card.answered) return;
       if (card.intro) {
         els.learn.focus();
         return;
       }
-      if (card.direction === 'listen') say(card.item);
+      if (card.direction === 'listen') void say(card.item);
       if (modeOf(card) === 'type') els.input.focus();
     },
     drill,

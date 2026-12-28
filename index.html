@@ -340,6 +340,7 @@
               </button>
             </div>
             <div class="kana jp" id="kana" lang="ja"></div>
+            <button type="button" id="reading-btn" class="ghost small reading-btn" hidden></button>
             <p id="card-intro" class="card-intro" hidden></p>
             <div class="done" id="done" hidden></div>
 
@@ -483,7 +484,6 @@
             <span><i class="swatch level-weak"></i>Needs work</span>
             <span><i class="swatch level-learning"></i>Learning</span>
             <span><i class="swatch level-mastered"></i>Mastered</span>
-            <span><i class="swatch level-learning kanji-only"></i>Kanji only, reading hidden</span>
           </div>
         </div>
         <div id="progress-grids"></div>
@@ -491,8 +491,8 @@
           Reviews are spaced out further each time you get one right: 1 min → 10 min → 1 hour → 1 day → 3 days → 1 week
           → 3 weeks → 2 months and on, varying a little from a day up. A wrong answer moves the character back three
           steps, and peeking two, no further on than 1 hour; either way it is asked again a minute later. A correct but
-          slow answer keeps it where it is. Mastered means you still knew it after a gap of 3 days or more. Each
-          direction is tracked separately. Tap a character for details.
+          slow answer to a review makes its gap grow less. Mastered means you still knew it after a gap of 3 days or
+          more. Each direction is tracked separately. Tap a character for details.
         </p>
 
         <div class="danger-zone" id="progress-backup">
@@ -667,7 +667,10 @@
         <div class="row-group">
           <div class="row-group-head" id="speed-label">Speed check</div>
           <div class="segmented small" id="speed-select" aria-labelledby="speed-label">
-            <button data-value="adaptive" title="Slow answers don’t advance; the limit adapts to your own pace">
+            <button
+              data-value="adaptive"
+              title="The gap of a review grows less after a slow answer; the limit adapts to your own pace"
+            >
               Adaptive
             </button>
             <button data-value="off" title="Only right or wrong counts">Off</button>
@@ -680,6 +683,13 @@
               On
             </button>
             <button data-value="off" title="Test new characters straight away">Off</button>
+          </div>
+        </div>
+        <div class="row-group">
+          <div class="row-group-head" id="autoplay-label">Play the sound after each answer</div>
+          <div class="segmented small" id="autoplay-select" aria-labelledby="autoplay-label">
+            <button data-value="on">On</button>
+            <button data-value="off">Off</button>
           </div>
         </div>
         <section id="offline-settings" class="row-group" aria-labelledby="offline-label" hidden>

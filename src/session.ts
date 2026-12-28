@@ -3,14 +3,18 @@ import { answerOf, buildChoices, isCorrectAnswer } from './choices.ts';
 import { dayKey } from './days.ts';
 import { deckRowId } from './decks.ts';
 import { formatSeconds } from './format.ts';
-import { DIRECTIONS, inScript, isGrammar, KANA, parseStatKey, statKey, supportsDirection } from './kana.ts';
+import { DIRECTIONS, inScript, isGrammar, isWord, KANA, parseStatKey, statKey, supportsDirection } from './kana.ts';
 import { mixUpOf } from './mistakes.ts';
 import {
+  bringForward,
   heldBySibling,
   isDue,
   isDueReview,
+  isReview,
   isSeen,
+  type LearningBatch,
   MAX_TIMED_MS,
+  nextLearningBatch,
   outcomeFor,
   personalPace,
   pickEntry,
@@ -206,6 +210,15 @@ export const catchUp = (state: State, now: number): State => ({
   stats: spreadReviews(state.stats, practiceKeys(state), now, { perDay: state.settings.reviewsPerDay }),
 });
 
+// The cards still being learned that come back next, to wait for or finish now.
+export const learningBatch = (state: State, now: number, voice = true): LearningBatch | null =>
+  nextLearningBatch(state.stats, practiceKeys(state, voice), now);
+
+export const finishNow = (state: State, now: number): State => ({
+  ...state,
+  stats: bringForward(state.stats, learningBatch(state, now)?.keys ?? [], now),
+});
+
 export function emptyMessage(settings: Settings, drill: Drill | null): string {
   if (drill) return 'None of the drilled characters can be practised in this direction.';
   if (!rowsPool(settings).length)
@@ -372,23 +385,12 @@ function countAnswer(session: Session, outcome: Outcome): Session {
   return session;
 }
 
-export type StageChange = 'kanjiOnly' | 'readingBack';
-
 export interface AnswerResult {
   state: State;
   session: Session;
   outcome: Outcome;
   isCorrect: boolean;
   ms: number | null;
-  wasNew: boolean;
-  stageChange: StageChange | null;
-}
-
-function stageChangeOf(before: State, after: State, key: string): StageChange | null {
-  const was = Boolean(before.stats[key]?.kanjiOnly);
-  const is = Boolean(after.stats[key]?.kanjiOnly);
-  if (was === is) return null;
-  return is ? 'kanjiOnly' : 'readingBack';
 }
 
 interface AnswerOptions {
@@ -407,10 +409,10 @@ export function submitAnswer(
   const { item, direction } = card;
   const ms = answerTiming(card, clock);
   const isCorrect = isCorrectAnswer(item, direction, given);
-  const threshold =
-    state.settings.speedCheck === 'off'
-      ? Infinity
-      : slowThreshold(item, effectiveMode(state.settings, direction), direction, personalPace(state.stats, direction));
+  // Speed only counts once a card has reached its reviews; before that it is still being learned.
+  const timed = state.settings.speedCheck !== 'off' && isReview(state.stats[statKey(item, direction)]);
+  const pace = timed ? personalPace(state.stats, direction, isWord(item)) : null;
+  const threshold = timed ? slowThreshold(item, effectiveMode(state.settings, direction), direction, pace) : Infinity;
   const outcome = outcomeFor({ isCorrect, revealed: card.revealed, ms, threshold });
   const nextSession: Session = {
     ...countAnswer(session, outcome),
@@ -420,7 +422,6 @@ export function submitAnswer(
       outcome === 'wrong' && !session.drill ? queueContrast(session.followUps, card, given, now) : session.followUps,
     missed: outcome === 'wrong' || outcome === 'peeked' ? withMissed(session.missed, item.id) : session.missed,
   };
-  const key = statKey(item, direction);
   const nextState = recordAnswer(state, { item, direction, outcome, given, ms, now, run: nextSession.streak });
   return {
     state: nextState,
@@ -428,8 +429,6 @@ export function submitAnswer(
     outcome,
     isCorrect,
     ms,
-    wasNew: !state.stats[key]?.box,
-    stageChange: stageChangeOf(state, nextState, key),
   };
 }
 
@@ -478,30 +477,13 @@ export const justReachedGoal = (settings: Settings, before: Session, after: Sess
 interface FeedbackNoteInput {
   outcome: Outcome;
   ms: number | null;
-  wasNew: boolean;
   nextReview: string;
-  stageChange?: StageChange | null;
 }
 
-const STAGE_NOTE: Record<StageChange, string> = {
-  kanjiOnly: 'Mastered with the reading shown, so from now on it’s shown as kanji only.',
-  readingBack: 'The reading is shown again until you master it.',
-};
-
-export function feedbackNote(input: FeedbackNoteInput): string {
-  const note = scheduleNote(input);
-  if (!input.stageChange) return note;
-  return `${note}${note.endsWith('.') ? '' : '.'} ${STAGE_NOTE[input.stageChange]}`;
-}
-
-function scheduleNote({ outcome, ms, wasNew, nextReview }: FeedbackNoteInput): string {
+export function feedbackNote({ outcome, ms, nextReview }: FeedbackNoteInput): string {
   const timing = ms === null ? '' : ` (${formatSeconds(ms)})`;
   if (outcome === 'peeked') return 'You peeked, so it isn’t scored and will come back in a minute.';
-  if (outcome === 'slow') {
-    return wasNew
-      ? `Right, but slow${timing}. Next review ${nextReview}.`
-      : `Right, but slow${timing}, so its gap grows less. Next review ${nextReview}.`;
-  }
+  if (outcome === 'slow') return `Right, but slow${timing}, so its gap grows less. Next review ${nextReview}.`;
   if (outcome === 'correct') return `Next review ${nextReview}${ms === null ? '' : ` · ${formatSeconds(ms)}`}`;
   return `Next review ${nextReview}`;
 }

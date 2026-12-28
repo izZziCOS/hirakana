@@ -13,7 +13,6 @@ import { addDays, DAY_HISTORY, dateOf, dayKey, type Days, logDay } from './days.
 import {
   DIRECTIONS,
   findKana,
-  hasReadingStage,
   inScript,
   isGrammarGroup,
   KANA,
@@ -24,7 +23,6 @@ import {
 } from './kana.ts';
 import {
   applyAnswer,
-  applyKanjiStage,
   DAY,
   fuzzedInterval,
   intervalFor,
@@ -56,7 +54,7 @@ import type {
 } from './types.ts';
 import { isObject, nonNegative, type Random, unique } from './util.ts';
 
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 export const MAX_MOCK_TESTS = 50;
 export const EXPORT_APP = 'kana-dojo';
 export const MAX_MISTAKES = 2000;
@@ -91,6 +89,7 @@ export const defaultState = (): State => ({
     theme: 'system',
     kanaPad: false,
     introduce: true,
+    autoplay: true,
   },
   stats: {},
   mistakes: [],
@@ -152,6 +151,9 @@ const MIGRATIONS: Record<number, (data: RawData, now: number) => RawData> = {
   10: data => ({ ...data, version: 11 }),
   // Words saved from the Read tab; the sanitising below fills them in.
   11: data => ({ ...data, version: 12 }),
+  // Readings are no longer shown until a card is mastered, so cards have no kanji-only stage; the sanitising below drops
+  // it. A card keeps its step and memory. Also the setting to say a card once it is answered.
+  12: data => ({ ...data, version: 13 }),
 };
 
 function sanitizeStat(stat: RawData): Stat {
@@ -165,7 +167,6 @@ function sanitizeStat(stat: RawData): Stat {
   };
   const avgMs = nonNegative(stat.avgMs);
   if (avgMs) clean.avgMs = Math.round(avgMs);
-  if (stat.kanjiOnly === true) clean.kanjiOnly = true;
   const moved = nonNegative(stat.moved);
   if (moved) clean.moved = moved;
   const stability = nonNegative(stat.s);
@@ -239,6 +240,7 @@ function sanitizeSettings(raw: unknown, decks: Deck[]): Settings {
     theme: includes(THEMES, settings.theme) ? settings.theme : fresh.theme,
     kanaPad: typeof settings.kanaPad === 'boolean' ? settings.kanaPad : fresh.kanaPad,
     introduce: typeof settings.introduce === 'boolean' ? settings.introduce : fresh.introduce,
+    autoplay: typeof settings.autoplay === 'boolean' ? settings.autoplay : fresh.autoplay,
   };
 }
 
@@ -406,17 +408,9 @@ export function recordAnswer(state: State, { item, direction, outcome, given, ms
   const key = statKey(item, direction);
   const previous = state.stats[key];
   const right = outcome === 'correct' || outcome === 'slow';
-  const stat = applyAnswer(previous, outcome, now, ms);
   return {
     ...state,
-    stats: {
-      ...state.stats,
-      // Writing and recalling a word start from its reading or meaning, so the kanji stage doesn't apply.
-      [key]:
-        hasReadingStage(item) && direction !== 'write' && direction !== 'recall'
-          ? applyKanjiStage(stat, outcome)
-          : stat,
-    },
+    stats: { ...state.stats, [key]: applyAnswer(previous, outcome, now, ms) },
     days: logDay(state.days, now, {
       answers: 1,
       learned: previous?.box ? 0 : 1,
@@ -500,7 +494,6 @@ export function markKnown(state: State, item: KanaItem, now = Date.now(), random
       last: now,
       s: intervalFor(KNOWN_BOX) / DAY,
       d: memoryOf({ correct: 0, wrong: 0, ...previous, box: KNOWN_BOX }).difficulty,
-      ...(hasReadingStage(item) && direction !== 'write' && direction !== 'recall' ? { kanjiOnly: true } : {}),
     };
   }
   return { ...state, stats };
