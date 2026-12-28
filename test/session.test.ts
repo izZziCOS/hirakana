@@ -166,6 +166,20 @@ test('submitAnswer scores the card and updates both the session and saved state'
   assert.equal(submitAnswer(result.state, result.session, 'a', { now: NOW, clock: 2000 }), null);
 });
 
+test('submitAnswer counts an answer picked from options for less than a typed one', () => {
+  const state: State = {
+    ...vowelsOnly(),
+    stats: { あ: { ...stat(6, NOW), last: NOW - 7 * 24 * 60 * 60 * 1000, s: 7, d: 5 } },
+  };
+  const after = (choices: string[]) =>
+    submitAnswer(state, withCard(cardFor('あ', { choices })), 'a', { now: NOW, clock: 1500 })?.state.stats.あ;
+  const typed = after([]);
+  const picked = after(['a', 'i', 'u', 'e']);
+  assert.ok((picked?.s ?? 0) > 7);
+  assert.ok((picked?.s ?? 0) < (typed?.s ?? 0));
+  assert.equal(picked?.correct, typed?.correct);
+});
+
 test('submitAnswer records slow, wrong and peeked answers differently', () => {
   const state = vowelsOnly();
   const reviewing = { ...state, stats: { あ: stat(4, NOW - 1) } };

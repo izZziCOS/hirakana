@@ -151,12 +151,25 @@ function scheduleByMemory(stat: Stat, now: number, random: Random): Stat {
   return { ...stat, box: boxForInterval(interval), due: now + fuzzed(interval, random) };
 }
 
+// How much of a typed answer's growth a gap gets when the answer was picked from options. A pick can be a lucky guess,
+// or the other options ruled out, so it shows less. With this share, simulated learners who guess right four times in
+// ten when they have forgotten still remember 90% of the cards that come up, as they do when typing.
+export const PICKED_GROWTH = 0.7;
+
+function rememberedMemory(stat: Stat, elapsedDays: number, outcome: 'correct' | 'slow', picked: boolean): Memory {
+  const before = memoryOf(stat);
+  const after = afterRecall(before, elapsedDays, outcome === 'correct' ? GOOD : HARD);
+  if (!picked) return after;
+  return { ...after, stability: before.stability + (after.stability - before.stability) * PICKED_GROWTH };
+}
+
 export function applyAnswer(
   previous: Stat | undefined,
   outcome: Outcome,
   now: number,
   ms: number | null = null,
   random: Random = Math.random,
+  picked = false,
 ): Stat {
   const stat: Stat = { correct: 0, wrong: 0, streak: 0, box: 0, due: now, ...previous, last: now };
   delete stat.moved;
@@ -170,8 +183,7 @@ export function applyAnswer(
     if (ms !== null) stat.avgMs = Math.round(stat.avgMs ? stat.avgMs * 0.7 + ms * 0.3 : ms);
     if (!scheduled) return stat;
     if (reviewed) {
-      const grade = outcome === 'correct' ? GOOD : HARD;
-      return scheduleByMemory(withMemory(stat, afterRecall(memoryOf(stat), elapsedDays, grade)), now, random);
+      return scheduleByMemory(withMemory(stat, rememberedMemory(stat, elapsedDays, outcome, picked)), now, random);
     }
     // A card still being learned moves on however long it took: being slow at first is part of learning, and new cards
     // wait while too many are on the first step.

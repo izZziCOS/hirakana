@@ -13,6 +13,7 @@ import {
   MAX_INTERVAL,
   memoryOf,
   MINUTE,
+  PICKED_GROWTH,
   REVIEW_BOX,
 } from '../src/schedule.ts';
 import { defaultState, migrateState, STATE_VERSION } from '../src/state.ts';
@@ -89,6 +90,37 @@ test('a right answer after months away grows the gap by far more than one on tim
   const onTime = applyAnswer(review({}), 'correct', NOW, null, middle);
   const overdue = applyAnswer(review({ last: NOW - 180 * DAY }), 'correct', NOW, null, middle);
   assert.ok(overdue.due - NOW > 2 * (onTime.due - NOW));
+});
+
+test('an answer picked from options grows the gap less than a typed one, without making the card count as harder', () => {
+  const typed = applyAnswer(review({}), 'correct', NOW, null, middle);
+  const picked = applyAnswer(review({}), 'correct', NOW, null, middle, true);
+  const before = review({}).s ?? 0;
+  const growth = (stat: Stat) => (stat.s ?? 0) - before;
+  assert.ok(Math.abs(growth(picked) / growth(typed) - PICKED_GROWTH) < 0.01);
+  assert.ok(picked.due < typed.due);
+  assert.ok(picked.due - NOW > before * DAY, 'it still grows');
+  assert.equal(picked.d, typed.d);
+  // Slow and picked counts for less than either.
+  const both = applyAnswer(review({}), 'slow', NOW, null, middle, true);
+  assert.ok(growth(both) < growth(applyAnswer(review({}), 'slow', NOW, null, middle)));
+  assert.ok(growth(both) > 0);
+});
+
+test('picking makes no difference to learning steps, first reviews, misses and peeks', () => {
+  const learning = [undefined, 1, 2, 3].map(box => (box ? review({ box, s: undefined, d: undefined }) : undefined));
+  for (const stat of [...learning, review({ box: 3 })]) {
+    assert.deepEqual(
+      applyAnswer(stat, 'correct', NOW, null, middle, true),
+      applyAnswer(stat, 'correct', NOW, null, middle),
+    );
+  }
+  for (const outcome of ['wrong', 'peeked'] as const) {
+    assert.deepEqual(
+      applyAnswer(review({}), outcome, NOW, null, middle, true),
+      applyAnswer(review({}), outcome, NOW, null, middle),
+    );
+  }
 });
 
 test('a slow right answer grows the gap less, and makes the card count as harder', () => {

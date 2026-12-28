@@ -72,7 +72,7 @@ loaded, and keeps progress in the browser with no backend.
   ones, and a right answer after a long time away counts for more than one on time. Gaps vary by up to 10%, so cards
   learned together spread out. A slow answer to a review grows its gap less, but speed doesn't matter while a card is
   still on the first steps; the time limit adapts to your own pace, apart for words and single characters, and can be
-  switched off. A miss moves a card back three steps and a peek two, in both cases no further on than the 1-hour step, and asks it
+  switched off. An answer picked from options grows the gap by 70% of what a typed one would, as it can be a guess. A miss moves a card back three steps and a peek two, in both cases no further on than the 1-hour step, and asks it
   again a minute later, then the card returns to the shorter gap its memory still supports. A daily limit on new characters, and an
   optional one on reviews (cards whose last gap was a day or more; cards still being learned don’t count), lead to a
   "Done for today" screen that can ask for a few more of either. That screen also lists what was missed or peeked at

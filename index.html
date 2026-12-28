@@ -264,7 +264,9 @@
               <span id="mode-label" class="muted">Answer by</span>
               <div class="segmented" id="mode-select" aria-labelledby="mode-label">
                 <button data-value="type">Typing</button>
-                <button data-value="choose">Multiple choice</button>
+                <button data-value="choose" title="Easier, so a review’s gap grows less than after a typed answer">
+                  Multiple choice
+                </button>
               </div>
             </div>
           </section>
@@ -490,9 +492,10 @@
         <p class="muted small">
           Reviews are spaced out further each time you get one right: 1 min → 10 min → 1 hour → 1 day → 3 days → 1 week
           → 3 weeks → 2 months and on, varying a little from a day up. A wrong answer moves the character back three
-          steps, and peeking two, no further on than 1 hour; either way it is asked again a minute later. A correct but
-          slow answer to a review makes its gap grow less. Mastered means you still knew it after a gap of 3 days or
-          more. Each direction is tracked separately. Tap a character for details.
+          steps, and peeking two, no further on than 1 hour; either way it is asked again a minute later. A correct
+          answer to a review makes its gap grow less when it is slow, or picked from options instead of typed. Mastered
+          means you still knew it after a gap of 3 days or more. Each direction is tracked separately. Tap a character
+          for details.
         </p>
 
         <div class="danger-zone" id="progress-backup">

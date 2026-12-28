@@ -422,7 +422,16 @@ export function submitAnswer(
       outcome === 'wrong' && !session.drill ? queueContrast(session.followUps, card, given, now) : session.followUps,
     missed: outcome === 'wrong' || outcome === 'peeked' ? withMissed(session.missed, item.id) : session.missed,
   };
-  const nextState = recordAnswer(state, { item, direction, outcome, given, ms, now, run: nextSession.streak });
+  const nextState = recordAnswer(state, {
+    item,
+    direction,
+    outcome,
+    given,
+    ms,
+    now,
+    run: nextSession.streak,
+    picked: card.choices.length > 0,
+  });
   return {
     state: nextState,
     session: nextSession,

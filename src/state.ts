@@ -402,15 +402,20 @@ export interface AnswerEvent {
   ms: number | null;
   now: number;
   run: number;
+  // Whether it was picked from options rather than typed.
+  picked?: boolean;
 }
 
-export function recordAnswer(state: State, { item, direction, outcome, given, ms, now, run }: AnswerEvent): State {
+export function recordAnswer(
+  state: State,
+  { item, direction, outcome, given, ms, now, run, picked = false }: AnswerEvent,
+): State {
   const key = statKey(item, direction);
   const previous = state.stats[key];
   const right = outcome === 'correct' || outcome === 'slow';
   return {
     ...state,
-    stats: { ...state.stats, [key]: applyAnswer(previous, outcome, now, ms) },
+    stats: { ...state.stats, [key]: applyAnswer(previous, outcome, now, ms, Math.random, picked) },
     days: logDay(state.days, now, {
       answers: 1,
       learned: previous?.box ? 0 : 1,
